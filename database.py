@@ -311,6 +311,23 @@ class DistressedSearch(Base):
     completed_at = Column(DateTime)
 
 
+class AddressAnalysis(Base):
+    """One Analyze Address run: any address (listed or off-market) through the
+    Distressed Deals comps / ARV / rehab / MAO. result holds the listing in the
+    same shape search_distressed returns, so the same card renders it."""
+    __tablename__ = "address_analyses"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    query = Column(String(500))            # what the owner typed or pasted
+    asking_price = Column(Float)           # optional: a wholesaler's price
+    status = Column(String(20))            # running / completed / failed
+    zip_code = Column(String(10))
+    result = Column(Text)                  # JSON listing (with "analysis")
+    error_message = Column(Text)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    completed_at = Column(DateTime)
+
+
 class PropertyDecision(Base):
     """The owner's decision on a Distressed Deals property, kept across searches.
 

@@ -1,0 +1,296 @@
+<script src="/static/flip_calculator.js"></script>
+<script>FlipCalc.DEFAULTS.wholesale_fee = {{ wholesale_fee }};   // the server's WHOLESALE_FEE</script>
+<script>
+/*
+ * The deal card shared by Distressed Deals and Analyze Address: editable ARV /
+ * rehab / wholesale fee re-run through the flip calculator, See comps with the
+ * tracker pick and anchor, and Add to Tracker. The page defines `cards`,
+ * SHOW_PASS, editsKey(), trackerSource() ({search_id} or {analysis_id}) and
+ * afterTrackerAdd(i), plus openPass(i) when SHOW_PASS is true.
+ */
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money = v => (typeof v === 'number' && isFinite(v)) ? '$' + Math.round(v).toLocaleString('en-US') : '—';
+const short = v => (typeof v === 'number' && isFinite(v))
+  ? (Math.abs(v) >= 1e6 ? '$' + (v / 1e6).toFixed(2) + 'M' : '$' + Math.round(v / 1000) + 'k') : '—';
+
+// ── ARV / rehab edits: saved per search in this browser until a new search ──
+let edits = {}, added = {};
+function loadEdits() {
+  try { edits = JSON.parse(localStorage.getItem(editsKey()) || '{}') || {}; } catch (e) { edits = {}; }
+}
+function saveEdits() {
+  try { localStorage.setItem(editsKey(), JSON.stringify(edits)); } catch (e) { /* private mode: edits last this visit */ }
+}
+function clearAllEdits() {
+  try { Object.keys(localStorage).filter(k => k.startsWith('dd-edits-')).forEach(k => localStorage.removeItem(k)); } catch (e) {}
+  edits = {};
+}
+
+// Short label for why the search left a comp out ("Excluded: public record only").
+function excludedLabel(reason) {
+  const r = String(reason || '');
+  return 'Excluded: ' + (r.startsWith('Fixer') ? 'fixer'
+    : /public record/i.test(r) ? 'public record only'
+    : r.startsWith('Lot ') ? 'lot over 2× the subject'
+    : /outlier/i.test(r) ? '$/sqft outlier' : 'not used in ARV');
+}
+
+// ── Comp picks: which comps go to the tracker (anchor first), max 3 ──
+const allComps = c => [...c.comps, ...(c.excluded_comps || [])];
+const compBy = (c, a) => allComps(c).find(x => x.address === a);
+const defaultPick = c => c.tracker_comps || [];
+const pickOf = c => (edits[c.address] || {}).picked || defaultPick(c);
+const sameList = (a, b) => a.length === b.length && a.every((x, k) => x === b[k]);
+const compsEdited = c => { const p = (edits[c.address] || {}).picked; return !!p && !sameList(p, defaultPick(c)); };
+// O, P, Q order — anchor first, then the others closest first (as the server writes them).
+function trackerOrder(c) {
+  const [anchor, ...rest] = pickOf(c);
+  if (!anchor) return [];
+  return [anchor, ...rest.sort((x, y) => ((compBy(c, x) || {}).distance_mi || 0) - ((compBy(c, y) || {}).distance_mi || 0))];
+}
+function setPick(c, picked) {
+  const e = { ...(edits[c.address] || {}) };
+  if (sameList(picked, defaultPick(c))) delete e.picked; else e.picked = picked;
+  if (Object.keys(e).length) edits[c.address] = e; else delete edits[c.address];
+  saveEdits();
+}
+
+// Effective numbers for a card: the owner's edits, re-run through the flip calculator.
+function view(c) {
+  const e = edits[c.address] || {};
+  const pickEdited = compsEdited(c);
+  // ARV: a typed number wins; then the owner's checked comps through the same rule; then the search's.
+  const pickCalc = (pickEdited && e.arv == null)
+    ? FlipCalc.arvFromComps(c.sqft, pickOf(c).map(a => compBy(c, a)).filter(Boolean), pickOf(c)[0]) : null;
+  const arv = e.arv ?? (pickCalc ? pickCalc.arv : c.arv);
+  const rehab = e.rehab ?? c.rehab, fee = e.fee ?? FlipCalc.DEFAULTS.wholesale_fee;
+  const edited = e.arv != null || e.rehab != null || e.fee != null || pickEdited;
+  let mao = c.mao, profit = c.profit_at_mao;
+  if (edited && c.mao != null && arv != null && rehab != null) {
+    const r = FlipCalc.maxAllowableOffer(arv, rehab, fee); mao = r.mao; profit = r.profit;
+  }
+  const price = c.asking_price || c.list_price;            // a wholesaler's asking price wins over the list price
+  const pct = (mao != null && price) ? (price - mao) / price : null;
+  const lowConf = pickEdited ? pickOf(c).length < 3 : c.low_confidence;
+  const check = (mao != null && arv && price && arv > 1.5 * price) ? 'ARV LOOKS TOO HIGH – CHECK COMPS'
+              : (lowConf && mao != null) ? 'CHECK COMPS' : null;
+  const deal = check || pct == null ? null : pct <= 0.15 ? 'good' : pct <= 0.30 ? 'offer' : 'long';
+  return { arv, rehab, fee, mao, profit, pct, price, check, deal, arvEdited: e.arv != null, rehabEdited: e.rehab != null,
+           feeEdited: e.fee != null, pickEdited, arvExplain: pickCalc ? pickCalc.explain : c.arv_explain };
+}
+
+function startEdit(i, field, el) {
+  const c = cards[i], v = view(c);
+  if (el.querySelector('input')) return;
+  const b = el.querySelector('b');
+  b.innerHTML = `<input type="number" inputmode="numeric" min="0" step="1000" value="${Math.round(v[field] || 0)}" aria-label="${field}">`;
+  const input = b.querySelector('input');
+  input.focus(); input.select();
+  let done = false;
+  const commit = keep => {
+    if (done) return; done = true;
+    const n = Math.round(Number(input.value));
+    const original = field === 'fee' ? FlipCalc.DEFAULTS.wholesale_fee : c[field];
+    if (keep && isFinite(n) && n >= 0 && n !== Math.round(original ?? -1)) {
+      edits[c.address] = { ...(edits[c.address] || {}), [field]: n };
+    } else if (keep && n === Math.round(original ?? -1) && edits[c.address]) {
+      delete edits[c.address][field];
+    }
+    saveEdits(); rerenderCard(i);
+  };
+  input.addEventListener('keydown', ev => { if (ev.key === 'Enter') commit(true); if (ev.key === 'Escape') commit(false); });
+  input.addEventListener('blur', () => commit(true));
+}
+function resetEdit(ev, i, field) {
+  ev.stopPropagation();
+  const c = cards[i];
+  if (edits[c.address]) { delete edits[c.address][field]; if (!Object.keys(edits[c.address]).length) delete edits[c.address]; }
+  saveEdits(); rerenderCard(i);
+}
+function rerenderCard(i) {
+  const el = document.querySelector(`article[data-i="${i}"]`);
+  if (el) el.outerHTML = cardHtml(cards[i], i);
+}
+
+function trackerButton(c, i) {
+  if (added[c.address]) return `<button type="button" class="tracker done" disabled>✓ In tracker</button>`;
+  if (c.tracker === 'tracker') return `<button type="button" class="tracker exists" disabled title="Row ${c.tracker_row}">Already in tracker</button>`;
+  if (c.tracker === 'archive') return `<button type="button" class="tracker exists" disabled title="Archive row ${c.tracker_row}">Already in tracker (archive)</button>`;
+  return `<button type="button" class="tracker" onclick="openConfirm(${i})">Add to Tracker</button>`;
+}
+
+// Zillow's homeStatus for a property that isn't for sale, in words.
+function offMarketLabel(s) {
+  return ({RECENTLY_SOLD: 'Recently sold', SOLD: 'Sold', OFF_MARKET: 'Off-market', PENDING: 'Pending',
+           FOR_RENT: 'For rent', OTHER: 'Off-market'})[s] || 'Off-market';
+}
+
+function cardHtml(c, i) {
+  const v = view(c);
+  const tags = [];
+  if (c.price_drop) tags.push(`<span class="tag drop">PRICE DROPPED ${money(c.price_drop)}</span>`);
+  const DEAL = {good: ['good', 'GOOD DEAL'], offer: ['offer', 'MAKE AN OFFER'], long: ['gray', 'LONG SHOT']};
+  if (v.check) tags.push(`<span class="tag check">${esc(v.check)}</span>`);
+  else if (v.deal) tags.push(`<span class="tag ${DEAL[v.deal][0]}">${DEAL[v.deal][1]}</span>`);
+  if (c.multi_family) tags.push('<span class="tag gray">MULTI-FAMILY – NOT COMPED</span>');
+  if (c.low_confidence) tags.push('<span class="tag low">LOW CONFIDENCE</span>');
+  c.comp_flags.forEach(f => tags.push(`<span class="tag low">${esc(f)}</span>`));
+  const tone = v.deal === 'good' ? ' good' : v.deal === 'offer' ? ' offer' : '';
+  const editable = (field, label, value, isEdited) => `
+        <div class="stat edit${isEdited ? ' edited' : ''}" onclick="startEdit(${i}, '${field}', this)" title="Click to change">
+          <span class="lbl">${label}${isEdited ? ` <span class="pill edited">edited</span><button class="reset" onclick="resetEdit(event, ${i}, '${field}')">reset</button>` : ''}</span>
+          <b>${short(value)}</b>
+        </div>`;
+  // List price: how far the max offer is below it. Asking price (a wholesaler's
+  // deal): how far the asking is over or under the max offer, in dollars.
+  const pctTxt = v.pct == null ? '' : `${(Math.abs(v.pct) * 100).toFixed(1)}%`;
+  const below = v.pct == null ? ''
+    : c.asking_price ? `Asking is ${money(Math.abs(v.price - v.mao))} ${v.price > v.mao ? 'over' : 'under'} your max offer (${pctTxt})`
+    : `${pctTxt} ${v.pct >= 0 ? 'below' : 'above'} list`;
+  // The price the max offer is measured against: asking, list, or none (off-market).
+  const priceLbl = c.asking_price ? 'Asking' : c.list_price ? 'List' : 'Not for sale';
+  const listNote = c.asking_price && c.list_price && c.asking_price !== c.list_price ? `<div class="note">Listed at ${money(c.list_price)}</div>` : '';
+  return `
+    <article class="card${tone}" data-i="${i}">
+      <div class="head">
+        <div>
+          <div class="addr">${esc(c.street)}</div>
+          <div class="city">${esc(c.city)}</div>
+        </div>
+        ${SHOW_PASS ? `<button type="button" class="pass" onclick="openPass(${i})">Pass</button>` : ''}
+      </div>
+      ${tags.length ? `<div class="tags">${tags.join('')}</div>` : ''}
+      <div>
+        <div class="prices">
+          <div><span class="lbl">${priceLbl}</span><span class="price list">${v.price ? money(v.price) : 'Off-market'}</span></div>
+          <span class="arrow">→</span>
+          <div><span class="lbl">Max offer${v.arvEdited || v.rehabEdited || v.feeEdited || v.pickEdited ? ' (updated)' : ''}</span><span class="price">${money(v.mao)}</span></div>
+        </div>
+        ${v.mao != null ? (below ? `<div class="below${tone}">${below}</div>` : '') : '<div class="below">No offer reaches 10% profit at these numbers</div>'}
+        ${listNote}
+      </div>
+      <div class="stats">
+        ${editable('arv', 'ARV', v.arv, v.arvEdited)}
+        ${editable('rehab', 'Rehab' + (c.rehab_tier ? ' · ' + esc(c.rehab_tier) : ''), v.rehab, v.rehabEdited)}
+        ${v.mao != null || v.feeEdited ? editable('fee', 'Wholesale fee', v.fee, v.feeEdited) : ''}
+        <div class="stat"><span class="lbl">Profit @ max</span><b>${short(v.profit)}</b></div>
+        ${c.off_market ? `<div class="stat"><span class="lbl">Status</span><b>${esc(offMarketLabel(c.home_status))}</b></div>`
+                       : `<div class="stat"><span class="lbl">On market</span><b>${c.days_on_market ?? '—'} d</b></div>`}
+      </div>
+      ${v.arvExplain ? `<div class="arvcalc">${v.pickEdited ? '<span class="pill edited">comps edited</span><button class="reset" onclick="resetPick(' + i + ')">reset</button> ' : ''}ARV: ${esc(v.arvExplain)}${v.arvEdited ? ` · <b>you set ${money(v.arv)}</b>` : ''}</div>` : ''}
+      <div class="buttons">
+        ${c.zillow_url ? `<a href="${esc(c.zillow_url)}" target="_blank" rel="noopener">View on Zillow</a>` : ''}
+        <button type="button" onclick="openComps(${i})" ${c.comps.length || (c.excluded_comps || []).length ? '' : 'disabled'}>See comps (${c.comps.length})</button>
+        ${v.mao != null ? trackerButton(c, i) : ''}
+      </div>
+    </article>`;
+}
+
+let compsIdx = null;
+function openComps(i) { compsIdx = i; $('pickmsg').textContent = ''; renderComps(); $('sheet-bg').classList.add('open'); }
+
+function renderComps() {
+  const i = compsIdx, c = cards[i], v = view(c), picked = pickOf(c);
+  const ex = c.excluded_comps || [];
+  $('sheet-title').textContent = c.street;
+  $('sheet-sub').innerHTML = `ARV ${money(v.arv)} · ${esc(v.arvExplain || '')}`
+    + `<br>Tick up to 3 comps for the tracker; ★ = Anchor Comp (column O).`
+    + (v.pickEdited ? ` <span class="pill edited">comps edited</span><button class="reset" onclick="resetPick(${i})">reset</button>` : '');
+  const row = (x, isExcluded) => {
+    const on = picked.includes(x.address), anchor = picked[0] === x.address;
+    const why = isExcluded ? `<span class="warn">${esc(excludedLabel(x.reason))}</span><div class="why">${esc(x.reason)}</div>`
+              : (x.in_arv === false ? '<div class="why">Not in ARV — only the best 3 comps are averaged</div>' : '');
+    return `
+    <div class="comp${isExcluded ? ' excluded' : ''}${on ? ' picked' : ''}">
+      <label class="pick">
+        <input type="checkbox" ${on ? 'checked' : ''} onchange="togglePick(${JSON.stringify(x.address).replace(/"/g, '&quot;')}, this)">
+        <div>
+          <div class="a">${x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(String(x.address).split(',')[0])}</a>` : esc(x.address)}
+            ${isExcluded ? '' : `<span class="pill ${esc(x.remodeled)}">${x.remodeled === 'REMODELED' ? 'REMODELED' : 'UNKNOWN'}</span>`}
+            ${on ? (anchor ? '<span class="anchor on">★ Anchor</span>'
+                           : `<button type="button" class="anchor" onclick="event.preventDefault(); makeAnchor(${JSON.stringify(x.address).replace(/"/g, '&quot;')})">Make anchor</button>`) : ''}</div>
+          <div class="m">Sold ${esc(x.sold_date)} · ${Math.round(x.sqft).toLocaleString('en-US')} sqft · ${(+x.distance_mi).toFixed(2)} mi</div>
+          ${why}
+        </div>
+      </label>
+      <div class="r"><b>${money(x.sold_price)}</b><div class="m">${money(x.price_per_sqft)}/sqft</div></div>
+    </div>`;
+  };
+  $('sheet-list').innerHTML = c.comps.map(x => row(x, false)).join('')
+    + (ex.length ? '<div class="excl-h">Not used in ARV</div>' + ex.map(x => row(x, true)).join('') : '');
+}
+
+function togglePick(address, box) {
+  const c = cards[compsIdx];
+  let picked = [...pickOf(c)];
+  if (box.checked) {
+    if (picked.length >= 3) { box.checked = false; $('pickmsg').textContent = 'Max 3 comps.'; return; }
+    picked.push(address);
+  } else {
+    picked = picked.filter(a => a !== address);       // unticking the anchor makes the next one the anchor
+  }
+  $('pickmsg').textContent = '';
+  setPick(c, picked); renderComps(); rerenderCard(compsIdx);
+}
+function makeAnchor(address) {
+  const c = cards[compsIdx];
+  setPick(c, [address, ...pickOf(c).filter(a => a !== address)]); renderComps(); rerenderCard(compsIdx);
+}
+function resetPick(i) {
+  const c = cards[i];
+  setPick(c, defaultPick(c));
+  if (compsIdx === i && $('sheet-bg').classList.contains('open')) renderComps();
+  rerenderCard(i);
+}
+function closeComps() { $('sheet-bg').classList.remove('open'); }
+
+let confirmIdx = null;
+function openConfirm(i) {
+  confirmIdx = i;
+  const c = cards[i], v = view(c);
+  $('confirm-sub').textContent = c.address;
+  $('offer').value = v.mao != null ? Math.round(v.mao) : '';
+  $('confirm-rows').innerHTML = `
+    <span>Max offer</span><span>${money(v.mao)}${v.arvEdited || v.rehabEdited || v.feeEdited || v.pickEdited ? ' (updated)' : ''}</span>
+    <span>ARV</span><span>${money(v.arv)}${v.arvEdited ? ` (edited from ${money(c.arv)})` : v.pickEdited ? ' (from your comps)' : ''}</span>
+    <span>Rehab</span><span>${money(v.rehab)}${v.rehabEdited ? ` (edited from ${money(c.rehab)})` : ''}</span>
+    <span>Wholesale fee</span><span>${money(v.fee)}${v.feeEdited ? ` (edited from ${money(FlipCalc.DEFAULTS.wholesale_fee)})` : ''}</span>
+    <span>Comps${v.pickEdited ? ' (edited)' : ''}</span><span>${trackerOrder(c).map((a, k) => {
+      const x = compBy(c, a), ex = (c.excluded_comps || []).includes(x);
+      return (k === 0 ? '★ ' : '') + esc(String(a).split(',')[0]) + (ex ? ` <span class="warn">${esc(excludedLabel(x.reason))}</span>` : '');
+    }).join('<br>') || '—'}</span>`;
+  $('confirm-err').textContent = '';
+  $('confirm-ok').disabled = false;
+  $('confirm-bg').classList.add('open');
+  setTimeout(() => $('offer').select(), 50);
+}
+function closeConfirm() { $('confirm-bg').classList.remove('open'); confirmIdx = null; }
+
+async function confirmAdd() {
+  const i = confirmIdx, c = cards[i], v = view(c);
+  const offer = Math.round(Number($('offer').value));
+  if (!isFinite(offer) || offer <= 0) { $('confirm-err').textContent = 'Enter an offer price.'; return; }
+  $('confirm-ok').disabled = true;
+  try {
+    const r = await fetch('/api/distressed/tracker', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({...trackerSource(), zip: c.zip, address: c.address, offer,
+                            arv: v.arvEdited ? v.arv : null, rehab: v.rehabEdited ? v.rehab : null,
+                            fee: v.feeEdited ? v.fee : null,
+                            comps: v.pickEdited ? pickOf(c) : null})
+    });
+    if (r.status === 401) { location.href = '/login'; return; }
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'Could not add');
+    if (d.status === 'added') { added[c.address] = d.row; c.tracker = 'tracker'; }
+    else c.tracker = d.where;
+    c.tracker_row = d.row; c.decision = 'sent'; c.price_drop = null;
+    closeConfirm(); afterTrackerAdd(i);
+  } catch (e) {
+    $('confirm-err').textContent = e.message;
+    $('confirm-ok').disabled = false;
+  }
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeComps(); closeConfirm(); } });
+</script>

@@ -1,0 +1,24 @@
+<div class="sheet-bg" id="confirm-bg" onclick="if (event.target === this) closeConfirm()">
+  <div class="sheet confirm" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+    <h2 id="confirm-title">Add to Tracker</h2>
+    <div class="sub" id="confirm-sub"></div>
+    <label for="offer">Offer price</label>
+    <input id="offer" type="number" inputmode="numeric" min="0" step="1000">
+    <div class="rows" id="confirm-rows"></div>
+    <div class="err" id="confirm-err"></div>
+    <div class="acts">
+      <button class="no" type="button" onclick="closeConfirm()">Cancel</button>
+      <button class="ok" type="button" id="confirm-ok" onclick="confirmAdd()">Add to tracker</button>
+    </div>
+  </div>
+</div>
+
+<div class="sheet-bg" id="sheet-bg" onclick="if (event.target === this) closeComps()">
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <h2 id="sheet-title"></h2>
+    <div class="sub" id="sheet-sub"></div>
+    <div class="pickmsg" id="pickmsg"></div>
+    <div id="sheet-list"></div>
+    <button class="close" onclick="closeComps()">Close</button>
+  </div>
+</div>

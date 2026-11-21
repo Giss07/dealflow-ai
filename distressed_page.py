@@ -171,6 +171,24 @@ def record_decision(db, address, zip_code, decision, reason=None, list_price=Non
     return d
 
 
+def _listing_for(body):
+    """(zip, listing) for a card from either page: a Distressed Deals search
+    (search_id) or an Analyze Address run (analysis_id). (zip, None) if not found."""
+    from database import AddressAnalysis
+    zip_code, address = str(body.get("zip") or ""), body.get("address") or ""
+    db = get_session()
+    try:
+        if body.get("analysis_id"):
+            row = db.get(AddressAnalysis, int(body.get("analysis_id") or 0))
+            lst = json.loads(row.result) if row and row.result else None
+            ok = lst and row.zip_code == zip_code and lst.get("address") == address
+            return zip_code, (lst if ok else None)
+        row = db.get(DistressedSearch, int(body.get("search_id") or 0))
+        return zip_code, (_find_listing(row, zip_code, address) if row else None)
+    finally:
+        db.close()
+
+
 def _find_listing(row, zip_code, address):
     data = json.loads(row.result or "{}").get(zip_code) or {}
     for lst in data.get("listings", []):
@@ -303,15 +321,10 @@ def add_to_tracker():
         return jsonify({"error": str(e)}), 400
     if not offer:
         return jsonify({"error": "Enter an offer price"}), 400
-    db = get_session()
-    try:
-        row = db.get(DistressedSearch, int(body.get("search_id") or 0))
-        lst = _find_listing(row, str(body.get("zip") or ""), body.get("address") or "") if row else None
-    finally:
-        db.close()
+    zip_code, lst = _listing_for(body)
     if not lst:
         return jsonify({"error": "Property not in this search"}), 404
-    card = report.card(str(body.get("zip")), lst)
+    card = report.card(zip_code, lst)
     if card["mao"] is None:
         return jsonify({"error": "This property has no max offer, so it can't go to the tracker from here"}), 400
     try:
@@ -409,3 +422,6 @@ def search_csv(search_id):
                         headers={"Content-Disposition": f'attachment; filename="{name}"'})
     finally:
         db.close()
+
+
+import analyze_page  # noqa: E402,F401  — registers /analyze on this blueprint (app.py stays as is)

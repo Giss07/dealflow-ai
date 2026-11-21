@@ -7,6 +7,7 @@ Hardened Apify integration with retry, caching, and structured logging.
 import os
 import sys
 import json
+import re
 import time
 import logging
 from datetime import datetime
@@ -258,6 +259,78 @@ def _analyze_distressed(item, detail, zip_code):
                    "senior": senior, "senior_source": senior_src,
                    "year_built": subject["year_built"], "home_type": subject["home_type"]})
     return result
+
+
+ZILLOW_URL_RE = re.compile(r"zillow\.com/homedetails/([^/?#]+)/(\d+)_zpid", re.I)
+
+
+def address_from_query(text):
+    """(address, zpid or None) from what the owner typed: an address, or a
+    Zillow homedetails link ("…/1485-N-Fillmore-Ave-Rialto-CA-92376/17348905_zpid/")."""
+    t = " ".join(str(text or "").split())
+    m = ZILLOW_URL_RE.search(t)
+    if not m:
+        return t, None
+    words = m.group(1).split("-")
+    if len(words) >= 3 and re.fullmatch(r"[A-Za-z]{2}", words[-2]) and re.fullmatch(r"\d{5}", words[-1]):
+        return f"{' '.join(words[:-2])}, {words[-2].upper()} {words[-1]}", m.group(2)
+    return " ".join(words), m.group(2)
+
+
+def analyze_address(address: str):
+    """Comps, ARV, rehab and max offer for ONE property — listed or not.
+
+    Read-only, like search_distressed: the same sold comps (6 months, 0.5 mi,
+    same type, ±20% sqft, ±1 bed, pool / 55+ matching, exclusions), the same
+    ARV rule, rehab tiers and MAO. address: a street address or a Zillow
+    homedetails link. An off-market property has no list price; its max offer
+    is still worked out from the comps.
+    Returns {"status": "ok", "zip", "listing"} with the listing in the shape
+    search_distressed returns, or {"status": "not_found" | "error", "error"}.
+    """
+    query, zpid = address_from_query(address)
+    if not query:
+        return json.dumps({"status": "error", "error": "Enter an address"})
+    logger.info(f"[analyze_address] {query!r}" + (f" zpid={zpid}" if zpid else ""))
+    detail = _call_openweb_ninja_address(query)
+    if isinstance(detail, dict) and "error" in detail:
+        return json.dumps({"status": "error", "error": detail["error"]})
+    if not detail:
+        return json.dumps({"status": "not_found", "error": f"Zillow has no property at “{query}”"})
+    if zpid and str(detail.get("zpid")) != zpid:
+        logger.warning(f"[analyze_address] link zpid {zpid} → address lookup found zpid {detail.get('zpid')}")
+    addr = detail.get("address") or {}
+    zip_code = str(detail.get("zipcode") or addr.get("zipcode") or "")
+    if not re.fullmatch(r"\d{5}", zip_code):
+        return json.dumps({"status": "error", "error": "Zillow didn't give a ZIP code for that property"})
+    status = (detail.get("homeStatus") or "").upper()
+    for_sale = "FOR_SALE" in status
+    # A sold or off-market property's "price" is its last sale or an estimate,
+    # never an asking price, so only a listing carries one.
+    item = {
+        "zpid": detail.get("zpid"),
+        "streetAddress": detail.get("streetAddress") or addr.get("streetAddress") or "",
+        "city": detail.get("city") or addr.get("city") or "",
+        "state": detail.get("state") or addr.get("state") or "CA",
+        "price": detail.get("price") if for_sale else None,
+        "livingArea": detail.get("livingArea"), "bedrooms": detail.get("bedrooms"),
+        "bathrooms": detail.get("bathrooms"), "homeType": detail.get("homeType") or "",
+        "latitude": detail.get("latitude"), "longitude": detail.get("longitude"),
+        "lotAreaValue": detail.get("lotAreaValue"),
+        "lotAreaUnit": detail.get("lotAreaUnits") or detail.get("lotAreaUnit"),
+        "daysOnZillow": detail.get("daysOnZillow") if for_sale else None,
+        "zestimate": detail.get("zestimate"), "detailUrl": detail.get("hdpUrl") or "",
+        "hdpData": {"homeInfo": {"yearBuilt": detail.get("yearBuilt")}},
+    }
+    listing = _owin_format_listing(item, zip_code)
+    listing.update({"price": item["price"], "home_status": status or "UNKNOWN", "for_sale": for_sale,
+                    "distress_signals": []})
+    try:
+        listing["analysis"] = _analyze_distressed(item, detail, zip_code)
+    except Exception as e:
+        logger.error(f"[analyze_address] analysis failed for {listing['address']}: {e}", exc_info=True)
+        listing["analysis"] = {"note": f"analysis failed: {type(e).__name__}: {str(e)[:120]}"}
+    return json.dumps({"status": "ok", "zip": zip_code, "listing": listing})
 
 
 # ── TOOLS ─────────────────────────────────────────────────────────────

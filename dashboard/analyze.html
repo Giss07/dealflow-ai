@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#0f172a">
+<title>Analyze Address — DealFlow</title>
+{% include "_deal_style.html" %}
+<style>
+  .search .asking { flex: 0 1 190px; }
+  .one { max-width: 560px; }
+  .facts { color: var(--muted); font-size: 13px; }
+  .recent { margin-top: 22px; }
+  .recent h3 { color: var(--muted); font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+               margin-bottom: 6px; }
+  .recent a { display: flex; justify-content: space-between; gap: 10px; padding: 9px 2px; border-top: 1px solid var(--line);
+              font-size: 13px; text-decoration: none; }
+  .recent a span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .recent a span:last-child { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .recent a.on { color: #93c5fd; }
+  @media (max-width: 600px) { .search .asking { flex: 1 1 100%; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Analyze Address</h1>
+    <a class="back" href="/">← Dashboard</a>
+  </header>
+  <nav class="nav"><a href="/distressed">Distressed Deals</a><a class="on" href="/analyze">Analyze Address</a></nav>
+
+  <form class="search" id="analyze-form">
+    <input id="query" autocomplete="off" placeholder="Address or Zillow link" aria-label="Address or Zillow link">
+    <input id="asking" class="asking" type="number" inputmode="numeric" min="0" step="1000"
+           placeholder="Asking price (optional)" aria-label="Asking price (optional)">
+    <button id="go" type="submit">Analyze</button>
+  </form>
+  <p class="hint">Any property, listed or not. Same comps, ARV, rehab and max offer as Distressed Deals. Takes 10–60 seconds. Read-only — nothing is submitted.</p>
+
+  <div class="status" id="status"></div>
+  <div class="one" id="cards"></div>
+  <div class="recent one" id="recent"></div>
+</div>
+
+{% include "_deal_sheets.html" %}
+
+{% include "_deal_card_js.html" %}
+<script>
+let analysisId = null, cards = [], pollTimer = null, current = null;
+// Hooks for the shared card code (_deal_card_js.html).
+const SHOW_PASS = false;
+const editsKey = () => `an-edits-${analysisId}`;
+const trackerSource = () => ({analysis_id: analysisId});
+function afterTrackerAdd(i) { rerenderCard(i); }
+
+function render(d) {
+  const fresh = !current || current.id !== d.id;
+  analysisId = d.id; current = d;
+  loadEdits();
+  if (fresh) { $('query').value = d.query || ''; $('asking').value = d.asking != null ? Math.round(d.asking) : ''; }
+  if (d.status === 'running') {
+    const secs = d.started ? Math.max(0, Math.round((Date.now() - Date.parse(d.started)) / 1000)) : 0;
+    $('status').textContent = `Analyzing ${d.query} — pulling sold comps nearby (${secs}s)…`;
+    $('cards').innerHTML = '';
+  } else if (d.status === 'failed') {
+    $('status').innerHTML = `<span class="error">${esc(d.error || 'Analysis failed')}</span>`;
+    $('cards').innerHTML = '';
+  } else {
+    const c = d.card;
+    cards = [c];
+    const facts = [c.beds && `${c.beds} bd`, c.baths && `${c.baths} ba`, c.sqft && `${Math.round(c.sqft).toLocaleString('en-US')} sqft`,
+                   c.year_built && `built ${c.year_built}`].filter(Boolean).join(' · ');
+    let status = `${esc(facts)}${c.off_market ? ' · not for sale' : ''}`;
+    if (c.decision === 'sent' || c.tracker) status += ` · <span>In tracker${c.tracker_row ? ' (row ' + c.tracker_row + ')' : ''}</span>`;
+    else if (c.decision === 'passed') status += ` · <span class="error">You passed on this${c.pass_reason ? ' (' + esc(c.pass_reason) + ')' : ''}</span>`;
+    if (d.tracker_error) status += ` <span class="error">${esc(d.tracker_error)}</span>`;
+    $('status').innerHTML = status;
+    $('cards').innerHTML = c.mao != null ? cardHtml(c, 0) : `
+      <article class="card">
+        <div><div class="addr">${esc(c.street)}</div><div class="city">${esc(c.city)}</div></div>
+        <div class="tags"><span class="tag gray">COULDN’T PRICE</span></div>
+        <div class="note">${esc(c.unpriced_reason || 'No max offer')}</div>
+        <div class="buttons">
+          ${c.zillow_url ? `<a href="${esc(c.zillow_url)}" target="_blank" rel="noopener">View on Zillow</a>` : ''}
+          ${c.comps.length || (c.excluded_comps || []).length ? `<button type="button" onclick="openComps(0)">See comps (${c.comps.length})</button>` : ''}
+        </div>
+      </article>`;
+  }
+  $('go').disabled = d.status === 'running';
+}
+
+async function poll() {
+  clearTimeout(pollTimer);
+  if (analysisId == null) return;
+  try {
+    const r = await fetch('/api/analyze/' + analysisId);
+    if (r.status === 401) { location.href = '/login'; return; }
+    const d = await r.json();
+    if (d.error && !d.status) throw new Error(d.error);
+    render(d);
+    if (d.status === 'running') pollTimer = setTimeout(poll, 2000);
+    else loadRecent();
+  } catch (e) {
+    $('status').innerHTML = `<span class="error">Couldn’t load the analysis: ${esc(e.message)}. Retrying…</span>`;
+    pollTimer = setTimeout(poll, 5000);
+  }
+}
+
+function show(id) {
+  analysisId = id; cards = [];
+  if (location.hash !== '#' + id) history.replaceState(null, '', '#' + id);
+  poll();
+}
+
+async function loadRecent() {
+  try {
+    const r = await fetch('/api/analyze/recent');
+    if (!r.ok) return;
+    const { analyses } = await r.json();
+    $('recent').innerHTML = analyses.length ? '<h3>Recent</h3>' + analyses.map(a => `
+      <a href="#${a.id}" class="${a.id === analysisId ? 'on' : ''}" onclick="event.preventDefault(); show(${a.id})">
+        <span>${esc(a.address || a.query)}</span>
+        <span>${a.status === 'completed' ? (a.mao != null ? 'Max ' + money(a.mao) : 'No max offer') : a.status === 'running' ? 'running…' : 'failed'}</span>
+      </a>`).join('') : '';
+  } catch (e) { /* the list is a convenience */ }
+}
+
+$('analyze-form').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  $('go').disabled = true;
+  try {
+    // Same property, new asking price: just save it — no new lookup.
+    if (current && current.status === 'completed' && $('query').value.trim() === current.query) {
+      const r = await fetch(`/api/analyze/${current.id}/asking`, {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({asking: $('asking').value || null})
+      });
+      if (r.status === 401) { location.href = '/login'; return; }
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || 'Could not save the asking price');
+      $('go').disabled = false;
+      return poll();
+    }
+    const r = await fetch('/api/analyze', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({query: $('query').value, asking: $('asking').value || null})
+    });
+    if (r.status === 401) { location.href = '/login'; return; }
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'Analysis failed');
+    show(d.id);
+  } catch (e) {
+    $('status').innerHTML = `<span class="error">${esc(e.message)}</span>`;
+    $('go').disabled = false;
+  }
+});
+
+window.addEventListener('hashchange', () => {          // back / forward between analyses
+  const m = location.hash.match(/^#(\d+)$/);
+  if (m && +m[1] !== analysisId) show(+m[1]);
+});
+
+(async () => {                       // #id reopens that analysis; otherwise the latest
+  const m = location.hash.match(/^#(\d+)$/);
+  await loadRecent();
+  if (m) show(+m[1]);
+  else {
+    const first = document.querySelector('#recent a');
+    if (first) show(+first.getAttribute('href').slice(1));
+  }
+})();
+</script>
+</body>
+</html>
