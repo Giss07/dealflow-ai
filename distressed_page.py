@@ -425,3 +425,4 @@ def search_csv(search_id):
 
 
 import analyze_page  # noqa: E402,F401  — registers /analyze on this blueprint (app.py stays as is)
+import followups_page  # noqa: E402,F401  — registers /followups (the agent follow-up log)

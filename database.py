@@ -328,6 +328,30 @@ class AddressAnalysis(Base):
     completed_at = Column(DateTime)
 
 
+class FollowupReminder(Base):
+    """One email from the daily agent follow-up (agent_followup.py): a reminder
+    to the agent (kind 'agent') or a pending / sold alert to the owner
+    ('status_pending' / 'status_sold'). Failed sends are kept with success
+    False and retried the next day."""
+    __tablename__ = "followup_reminders"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    address_key = Column(String(255), index=True)     # tracker_sheet.address_key street|zip
+    address = Column(String(255))
+    sheet_row = Column(Integer)
+    kind = Column(String(30))
+    sent_to = Column(String(500))
+    subject = Column(String(500))
+    body = Column(Text)
+    success = Column(Boolean)
+    error = Column(Text)
+    list_price = Column(Float)
+    days_on_market = Column(Integer)
+    sent_date = Column(String(30))                    # the row's Sent Date, as typed
+    offer = Column(String(50))                        # the row's offer (column E), as typed
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
 class PropertyDecision(Base):
     """The owner's decision on a Distressed Deals property, kept across searches.
 

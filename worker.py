@@ -1026,6 +1026,27 @@ MLS_T3_DAILY_LIMIT = int(os.getenv("MLS_T3_DAILY_LIMIT", "50"))
 MLS_T4_WEEKLY_LIMIT = int(os.getenv("MLS_T4_WEEKLY_LIMIT", "200"))
 
 
+def run_agent_followups():
+    """Daily 9 AM Pacific: follow-up reminders for the agent (agent_followup.py).
+
+    Tracker rows with Lead Source "Other", Status "Sent" and a Sent Date 14+
+    days ago: still for sale → one email to the agent (cc the owner), one more
+    14 days later, then stop; pending / sold → a short alert to the owner.
+    Read-only on the sheet. DST gate: only proceeds when Pacific hour == 9
+    (registered at both 16:00 and 17:00 UTC). AGENT_FOLLOWUP_ENABLED=false
+    turns it off.
+    """
+    now_pst = datetime.now(PST)
+    if now_pst.hour != 9:
+        return
+    import agent_followup
+    logger.info(f"=== AGENT FOLLOW-UP started at {now_pst.strftime('%Y-%m-%d %H:%M %Z')} ===")
+    try:
+        agent_followup.run()
+    except Exception as e:
+        logger.error(f"[FOLLOWUP] run failed: {e}", exc_info=True)
+
+
 def select_due_properties():
     """Decide which PreForeclosure IDs to scan today, by tier.
 
@@ -1419,6 +1440,13 @@ if __name__ == "__main__":
         schedule.every().day.at("16:30").do(run_builder_zone_matches)   # 9:30AM PDT
         schedule.every().day.at("17:30").do(run_builder_zone_matches)   # 9:30AM PST
 
+    # Agent follow-up reminders — 9 AM Pacific (registered at the PDT and PST
+    # offsets; the hour==9 gate inside keeps it to one run per day).
+    followups_on = os.getenv("AGENT_FOLLOWUP_ENABLED", "true").lower() == "true"
+    if followups_on:
+        schedule.every().day.at("16:00").do(run_agent_followups)   # 9AM PDT
+        schedule.every().day.at("17:00").do(run_agent_followups)   # 9AM PST
+
     # Photo folder auto-sync — every 15 min, creates/links Drive folders for new sheet rows
     schedule.every(15).minutes.do(run_photo_sync)
 
@@ -1432,6 +1460,7 @@ if __name__ == "__main__":
     logger.info("  - 8 AM Pacific daily (DST-aware, 15:00 or 16:00 UTC): Full updater")
     logger.info("  - 15:00 UTC daily: check_upcoming_auctions notification digest")
     logger.info("  - Every 15 min: photo folder auto-sync for new sheet rows")
+    logger.info(f"  - Agent follow-up reminders: {'ENABLED daily 9 AM PT' if followups_on else 'OFF (AGENT_FOLLOWUP_ENABLED=false)'}")
     if builder_zones_on:
         import builder_zones as _bz
         logger.info(f"  - Builder Zones: ENABLED — new-build scan 9 AM PT, match+email 9:30 AM PT "

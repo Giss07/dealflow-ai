@@ -494,6 +494,8 @@ def check_mls_status(address: str, zip_code: str):
         "sqft": data.get("livingArea"),
         "year": data.get("yearBuilt"),
         "days": data.get("daysOnZillow"),
+        "url": ("https://www.zillow.com" + data["hdpUrl"]) if str(data.get("hdpUrl") or "").startswith("/")
+               else (data.get("hdpUrl") or ""),
     })
 
 

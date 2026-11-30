@@ -23,7 +23,7 @@ RESEND_API_KEY = os.getenv("RESEND_API_KEY")
 ALERT_FROM_EMAIL = os.getenv("ALERT_FROM_EMAIL", "onboarding@resend.dev")
 
 
-def send_via_resend(to_addrs, subject, html_body, plain_body=None):
+def send_via_resend(to_addrs, subject, html_body, plain_body=None, cc=None, reply_to=None):
     """Send an email via Resend's HTTP API.
 
     Retries once (2 attempts total) with 5-second backoff between.
@@ -34,6 +34,8 @@ def send_via_resend(to_addrs, subject, html_body, plain_body=None):
         subject: email subject line
         html_body: HTML content
         plain_body: optional plain-text alternative
+        cc: optional list of cc addresses
+        reply_to: optional Reply-To address (replies go there, not to the sender)
     """
     if not RESEND_API_KEY:
         msg = "RESEND_API_KEY not set in env"
@@ -59,6 +61,11 @@ def send_via_resend(to_addrs, subject, html_body, plain_body=None):
     }
     if plain_body:
         payload["text"] = plain_body
+    cc = [a.strip() for a in ([cc] if isinstance(cc, str) else cc or []) if a and a.strip()]
+    if cc:
+        payload["cc"] = cc
+    if reply_to:
+        payload["reply_to"] = reply_to
 
     import requests  # already in requirements.txt
     last_error = None
