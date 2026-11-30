@@ -39,13 +39,15 @@ def row(lead, address, offer, sent, status):
 VALUES = [HEADER,
           row("Other", "4151 E Nevada Ave, Fresno, CA 93702", "160,000", "11/10/2026", "Sent"),     # 2: 20 days → yes
           row("Other", "4762 E Lowe Ave, Fresno, CA 93702", "200,00", "11/17/2026", "Sent"),        # 3: 13 days → no
-          row("Other", "1 Pend Ln, Riverside, CA 92505", "415,000", "12/30/2025", "Sent"),          # 4: yes
+          row("Other", "1 Pend Ln, Riverside, CA 92505", "415,000", "11/1/2026", "Sent"),           # 4: 29 days → yes
           row("HUD", "2 Hud St, Colton, CA 92324", "147,000", "6/3/2026", "Sent"),                  # 5: HUD → no
           row("Other", "3 Counter Ct, Stockton, CA 95202", "330,000", "6/15/2026", "Counter"),      # 6: Counter → no
-          row("Other", "4 Gone Rd, Redding, CA 96001", "218,000", "7/31/2026", "Sent"),             # 7: yes
+          row("Other", "4 Gone Rd, Redding, CA 96001", "218,000", "10/15/2026", "Sent"),            # 7: 46 days → yes
           row("Other", "5 Typo Way, Visalia, CA 93277", "200,00", "11/16/2026", "Sent"),            # 8: exactly 14 → yes
           row("Other", "6 Nodate Dr, Banning, CA 92220", "260,000", "", "Sent"),                    # 9: no date → no
-          row("Other", "7 Lookup Err, Fresno, CA 93703", "165,000", "10/1/2026", "Sent ")]          # 10: "Sent " (trailing space) → yes
+          row("Other", "7 Lookup Err, Fresno, CA 93703", "165,000", "10/1/2026", "Sent "),          # 10: exactly 60 days, "Sent " (trailing space) → yes
+          row("Other", "8 Old Ave, Fresno, CA 93702", "150,000", "9/30/2026", "Sent"),              # 11: 61 days → no
+          row("Other", "3666 Ada Ct, Riverside, CA 92505", "415,000", "12/30/2025", "Sent")]        # 12: 335 days → no
 LINKS = {2: "https://www.zillow.com/homedetails/4151-E-Nevada/1_zpid/"}
 
 ZILLOW = {}            # address → check_listing result
@@ -92,7 +94,8 @@ def test_parsing():
 def test_qualifying():
     print("\n=== Which rows qualify ===")
     rows = [r["row"] for r in af.qualifying_rows(VALUES, LINKS, TODAY)]
-    check("Other + Sent + 14 or more days old only (a trailing space still counts)", rows == [2, 4, 7, 8, 10], rows)
+    check("Other + Sent + 14 to 60 days old only (both ends count; a trailing space still counts)",
+          rows == [2, 4, 7, 8, 10], rows)
     q = af.qualifying_rows(VALUES, LINKS, TODAY)[0]
     check("carries the sent date as typed, the offer and the sheet link",
           q["sent_text"] == "11/10/2026" and q["offer"] == 160_000 and q["link"] == LINKS[2] and q["days"] == 20)
@@ -158,7 +161,7 @@ def test_failed_send_retries():
     print("\n=== A failed send is tried again the next day ===")
     global VALUES
     saved = VALUES
-    VALUES = [HEADER, row("Other", "9 Retry St, Fresno, CA 93702", "100,000", "10/1/2026", "Sent")]
+    VALUES = [HEADER, row("Other", "9 Retry St, Fresno, CA 93702", "100,000", "10/15/2026", "Sent")]
     ZILLOW["9 Retry St, Fresno, CA 93702"] = {"found": True, "status": "for-sale", "price": 120_000, "days": 70, "url": ""}
     try:
         send_ok["ok"] = False

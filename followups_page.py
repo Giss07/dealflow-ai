@@ -34,7 +34,7 @@ PAGE = """<!DOCTYPE html>
   .empty { color: #94a3b8; padding: 30px 0; text-align: center; }
 </style></head><body><div class="wrap">
 <header><h1>Agent follow-ups</h1><a class="back" href="/">← Dashboard</a></header>
-<p class="hint">Daily at 9 AM Pacific: tracker rows with Lead Source “Other”, Status “Sent”, sent 14+ days ago.
+<p class="hint">Daily at 9 AM Pacific: tracker rows with Lead Source “Other”, Status “Sent”, sent 14–60 days ago.
 Still for sale → email to the agent (cc you), at most twice, 14 days apart. Pending / sold → an alert to you.</p>
 {% for r in rows %}
 <div class="r">

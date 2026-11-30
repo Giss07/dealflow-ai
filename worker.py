@@ -1029,8 +1029,8 @@ MLS_T4_WEEKLY_LIMIT = int(os.getenv("MLS_T4_WEEKLY_LIMIT", "200"))
 def run_agent_followups():
     """Daily 9 AM Pacific: follow-up reminders for the agent (agent_followup.py).
 
-    Tracker rows with Lead Source "Other", Status "Sent" and a Sent Date 14+
-    days ago: still for sale → one email to the agent (cc the owner), one more
+    Tracker rows with Lead Source "Other", Status "Sent" and a Sent Date 14 to
+    60 days ago: still for sale → one email to the agent (cc the owner), one more
     14 days later, then stop; pending / sold → a short alert to the owner.
     Read-only on the sheet. DST gate: only proceeds when Pacific hour == 9
     (registered at both 16:00 and 17:00 UTC). AGENT_FOLLOWUP_ENABLED=false

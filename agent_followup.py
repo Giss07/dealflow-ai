@@ -1,8 +1,8 @@
 """
 Daily follow-up reminders for the agent (worker, 9 AM Pacific).
 
-Tracker rows with Lead Source "Other", Status still "Sent" and a Sent Date 14+
-days ago are checked on Zillow (mcp_server.check_mls_status):
+Tracker rows with Lead Source "Other", Status still "Sent" and a Sent Date 14
+to 60 days ago (older offers are ignored) are checked on Zillow (mcp_server.check_mls_status):
 
   for sale        → one email to the agent per property, cc the owner, reply-to
                     the owner: "Please follow up – <address>". One more 14 days
@@ -35,6 +35,7 @@ OWNER_NAME = "Gissel"
 LEAD_SOURCE = "Other"
 WAITING_STATUS = "Sent"
 FIRST_AFTER_DAYS = 14          # after the Sent Date
+MAX_AGE_DAYS = 60              # older offers are ignored (owner's rule, 2026-11-30)
 SECOND_AFTER_DAYS = 14         # after the first reminder
 MAX_AGENT_REMINDERS = 2
 
@@ -74,7 +75,7 @@ def qualifying_rows(values, links=None, today=None):
         if g(r, COL_LEAD) != LEAD_SOURCE or g(r, COL_STATUS) != WAITING_STATUS:
             continue
         sent = parse_sent_date(g(r, COL_SENT))
-        if not sent or (today - sent).days < FIRST_AFTER_DAYS:
+        if not sent or not (FIRST_AFTER_DAYS <= (today - sent).days <= MAX_AGE_DAYS):
             continue
         address = " ".join(g(r, COL_ADDRESS).replace("\n", ", ").split())
         if not address:
@@ -196,7 +197,7 @@ def run(agent_to=None, cc=None, today=None, send=None, values=None, links=None, 
         values, links = read_tracker()
     now = datetime.utcnow()
     items = qualifying_rows(values, links, today)
-    logger.info(f"[FOLLOWUP] {len(items)} tracker row(s) are Other / Sent / {FIRST_AFTER_DAYS}+ days old")
+    logger.info(f"[FOLLOWUP] {len(items)} tracker row(s) are Other / Sent / {FIRST_AFTER_DAYS}-{MAX_AGE_DAYS} days old")
     report = []
     db = get_session()
     try:
