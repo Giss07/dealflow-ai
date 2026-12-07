@@ -3,8 +3,8 @@ The offer tracker sheet, for the Distressed Deals page: find a property and
 append a new row for the agent.
 
 The tracker is the spreadsheet's FIRST tab — the one dealflow_updater's
-counter-offer scanner reads as `sheet1` — plus Archive_STP and Archive_Closed
-for the "already there" check. Rows are only ever appended after the last
+counter-offer scanner reads as `sheet1` — plus Archive_STP, Archive_Closed and
+Do_Not_Resubmit for the "already there" check. Rows are only ever appended after the last
 address, never inserted, because the scanner updates rows by number.
 """
 
@@ -16,7 +16,11 @@ from datetime import date
 
 logger = logging.getLogger(__name__)
 
-ARCHIVE_TABS = ("Archive_STP", "Archive_Closed")
+# Tabs that also count as "already in tracker". Do_Not_Resubmit (2026-12-07):
+# rows the sheet's Apps Script moves out of the tracker when Status is set to
+# "Do Not Resubmit".
+DO_NOT_RESUBMIT_TAB = "Do_Not_Resubmit"
+ARCHIVE_TABS = ("Archive_STP", "Archive_Closed", DO_NOT_RESUBMIT_TAB)
 INDEX_TTL = 60                       # seconds the address index is reused
 _index_lock = threading.Lock()
 _write_lock = threading.Lock()
@@ -152,6 +156,14 @@ def _comp_cells(sheet_id, row, comps):
             for col, (addr, url) in zip(COMP_COLS, comps[:3])]
 
 
+def _append_row(s, base, title):
+    """(row of the last address, row to append at) in the tracker."""
+    col_c = _check(s.get(f"{base}/values/'{title}'!C1:C",
+                         params={"majorDimension": "COLUMNS"})).get("values", [[]])[0]
+    last = max(i for i, v in enumerate(col_c) if str(v).strip()) + 1     # 1-based row of the last address
+    return last, last + 1
+
+
 def add_property(address, zillow_url, arv, offer, rehab, comps=(), today=None):
     """Append one row for the agent. Returns {'status': 'added', 'row': n} or,
     when the property is already in the tracker or an archive tab,
@@ -168,10 +180,7 @@ def add_property(address, zillow_url, arv, offer, rehab, comps=(), today=None):
         tab = _tabs(s, base)[0]
         sheet_id, title = tab["sheetId"], tab["title"]
         cols = tab["gridProperties"]["columnCount"]
-        col_c = _check(s.get(f"{base}/values/'{title}'!C1:C",
-                             params={"majorDimension": "COLUMNS"})).get("values", [[]])[0]
-        last = max(i for i, v in enumerate(col_c) if str(v).strip()) + 1     # 1-based row of the last address
-        target = last + 1
+        last, target = _append_row(s, base, title)
         requests = []
         if target > tab["gridProperties"]["rowCount"]:
             requests.append({"appendDimension": {"sheetId": sheet_id, "dimension": "ROWS", "length": 50}})
@@ -188,9 +197,21 @@ def add_property(address, zillow_url, arv, offer, rehab, comps=(), today=None):
             _cell(sheet_id, target, 5, round(rehab)),
             _cell(sheet_id, target, 6, CLOSING), _cell(sheet_id, target, 7, INSPECTION), _cell(sheet_id, target, 8, EMD),
         ] + _comp_cells(sheet_id, target, list(comps))
+        # The sheet's Apps Script moves rows out (and appends Resubmit copies)
+        # the instant Status changes: check the last row is still where it was
+        # read just before writing, and that the new row landed after.
+        if _append_row(s, base, title) != (last, target):
+            raise RuntimeError("the tracker changed while adding the row (a row was just moved) — try again")
         _check(s.post(f"{base}:batchUpdate", json={"requests": requests}))
         with _index_lock:
             _index["rows"] = None                    # next read sees the new row
+        landed = (_check(s.get(f"{base}/values/'{title}'!C{target}")).get("values") or [[""]])[0][0]
+        if not same_property(landed, address):
+            found = find_property(address, force=True)
+            logger.error(f"[tracker] row {target} holds {landed!r} after adding {address!r} — "
+                         f"a row moved mid-write; the property is now at {found}")
+            return {"status": "added", "row": found["row"] if found else target, "tab": title,
+                    "warning": f"A row moved while this was added — check row {found['row'] if found else target}"}
         logger.info(f"[tracker] added row {target}: {address}")
         return {"status": "added", "row": target, "tab": title}
 

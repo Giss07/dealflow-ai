@@ -185,7 +185,12 @@ def connect_to_sheet():
     client = gspread.authorize(creds)
     sheet = client.open_by_key(SPREADSHEET_ID).sheet1
     _install_write_throttle(sheet)
-    print(f"Connected! (writes paced at {SHEETS_WRITE_INTERVAL}s)")
+    # Every row write re-checks the row's address: the sheet's Apps Script moves
+    # rows out of the tracker (STP / Closed / Do Not Resubmit / Resubmit) the
+    # instant Status changes, shifting the rows below mid-run. See row_guard.py.
+    from row_guard import install_row_guard
+    install_row_guard(sheet)
+    print(f"Connected! (writes paced at {SHEETS_WRITE_INTERVAL}s, row-checked)")
     return sheet
 
 def get_zillow_urls_from_sheet():
@@ -480,10 +485,26 @@ def detect_acceptance(email_text):
     return None, None, None
 
 
-# Statuses a counter notice must leave alone: settled deals only (inbox order
-# is not outcome order). Every other status — Resubmit, Sent and Pending
-# included — becomes Counter when a counter notice arrives (rule set 2026-11-16).
-COUNTER_KEEPS_STATUS = ['Accepted', 'STP']
+# "Do Not Resubmit" (owner's rule, 2026-12-07): the worker never changes this
+# Status, and HUD news on such a property — still in the tracker or already
+# moved to the Do_Not_Resubmit tab by the sheet's Apps Script — is a warning to
+# the owner and the agent, never a deal alert or a sheet write.
+DO_NOT_RESUBMIT = 'Do Not Resubmit'
+DO_NOT_RESUBMIT_TAB = 'Do_Not_Resubmit'
+DNR_WARNING_EMAILS = [os.getenv('ALERT_EMAIL', 'gescobarrei@gmail.com'),
+                      os.getenv('AGENT_FOLLOWUP_TO', 'natalietheinvestor@gmail.com')]
+
+
+def is_do_not_resubmit(status):
+    """'Do Not Resubmit', ignoring case and stray spaces."""
+    return ' '.join(str(status or '').split()).lower() == DO_NOT_RESUBMIT.lower()
+
+
+# Statuses a counter notice must leave alone: settled deals, plus Do Not
+# Resubmit (inbox order is not outcome order). Every other status — Resubmit,
+# Sent and Pending included — becomes Counter when a counter notice arrives
+# (rule set 2026-11-16).
+COUNTER_KEEPS_STATUS = ['Accepted', 'STP', DO_NOT_RESUBMIT]
 
 # HUD notices that carry no bid decision. Their boilerplate trips the keyword
 # detectors: an "Extension Status Reminder" says "if your upload is rejected",
@@ -657,6 +678,65 @@ def _bid_matches_purchase(bid_amount, purchase_price_str):
     return int(bid_amount) == int(p)
 
 
+def _do_not_resubmit_addresses(sheet):
+    """Addresses (column C) on the Do_Not_Resubmit tab; [] when there is no tab yet."""
+    try:
+        ws = sheet.spreadsheet.worksheet(DO_NOT_RESUBMIT_TAB)
+        return [a.strip() for a in ws.col_values(3)[1:] if str(a).strip()]
+    except Exception as e:
+        print(f"  {DO_NOT_RESUBMIT_TAB} tab not read ({type(e).__name__}) — only the tracker's own statuses are checked")
+        return []
+
+
+def do_not_resubmit_match(matched_address, records, status_of, dnr_addresses, email_text, hud_address):
+    """The property's address when an email is about a Do Not Resubmit
+    property, else None.
+
+    matched_address: the tracker match (lowercase) or None. A tracker row
+    counts when its Status is Do Not Resubmit (status_of(row_num, record)
+    gives the live value); with no tracker match, the Do_Not_Resubmit tab's
+    addresses are matched the same way the tracker's are."""
+    if matched_address:
+        for i, record in enumerate(records):
+            if record.get('Address', '').strip().lower() == matched_address:
+                return record.get('Address', '').strip() if is_do_not_resubmit(status_of(i + 2, record)) else None
+        return None
+    if not dnr_addresses:
+        return None
+    lower = [a.lower() for a in dnr_addresses]
+    hit = find_matching_address(email_text, lower)
+    if not hit and hud_address:
+        hit = match_hud_street(hud_address, lower, email_text)
+    return dnr_addresses[lower.index(hit)] if hit in lower else None
+
+
+def warn_do_not_resubmit(address, full_text, email_subject):
+    """Counter or acceptance on a Do Not Resubmit property → one warning to
+    the owner and the agent, nothing written to the sheet. Returns True when
+    the email is finished with (warning sent, or nothing to warn about)."""
+    accept_kw, _ctx, _conf = detect_acceptance(full_text)
+    counter_price = None if accept_kw else extract_counter_price(full_text)
+    kind = 'acceptance' if accept_kw else 'counter' if counter_price else None
+    if not kind:
+        rejection_kw, _ = detect_rejection(full_text)
+        print(f"  {DO_NOT_RESUBMIT}: {address} — {'rejection' if rejection_kw else 'no counter or acceptance'} "
+              f"in this email; nothing written, no alert")
+        return True
+    subject = f"HUD sent {kind} on {address}, marked Do Not Resubmit – do NOT resubmit"
+    detail = f"Counter price: ${counter_price:,}. " if counter_price else ""
+    html = (f"<p><b>{subject}</b></p><p>{detail}HUD email: {email_subject}</p>"
+            f"<p>The tracker was not changed.</p>")
+    from email_sender import send_via_resend
+    ok, err = send_via_resend(DNR_WARNING_EMAILS, subject, html)
+    try:
+        _audit_log_alert(address, 'do_not_resubmit', subject, ok, err)
+    except Exception as e:
+        sys.stderr.write(f"[AUDIT_LOG_FAILED] {type(e).__name__}: {str(e)[:200]}\n")
+    print(f"  ⛔ {DO_NOT_RESUBMIT}: {kind} on {address} — warning "
+          f"{'sent to ' + ', '.join(DNR_WARNING_EMAILS) if ok else 'FAILED: ' + str(err)}")
+    return ok
+
+
 def read_christian_emails(sheet, records):
     print("\n--- Checking Christian's Gmail for Counter Emails ---")
     sheet_addresses = get_all_addresses(records)
@@ -671,6 +751,7 @@ def read_christian_emails(sheet, records):
         return []
 
     alerts = []
+    dnr_addresses = _do_not_resubmit_addresses(sheet)
 
     # Live Status per row for the duration of this run. `records` is a snapshot
     # taken before the loop, so a row this run already wrote is stale there —
@@ -930,6 +1011,15 @@ def read_christian_emails(sheet, records):
                     matched_address = match_hud_street(hud_address_match, sheet_addresses, full_text)
                     if matched_address:
                         print(f"  HUD fuzzy match: {matched_address}")
+
+                # Do Not Resubmit: a warning instead of the normal alert, and no
+                # sheet writes. A failed warning is retried next run (not ledgered).
+                dnr_address = do_not_resubmit_match(matched_address, records, _status_now, dnr_addresses,
+                                                    full_text, hud_address_match)
+                if dnr_address:
+                    if warn_do_not_resubmit(dnr_address, full_text, ' '.join(subject.split())):
+                        _remember(msg_id, subject)
+                    continue
 
                 if matched_address:
                     print(f"  Match found: {matched_address}")
@@ -1667,7 +1757,7 @@ def run_full(sheet, records, headers, status_col):
         # Stripped for the same reason as _status_now: 'Rejected ' / 'Accepted '
         # would otherwise skip this guard and be overwritten to STP.
         current_status = str(record.get('Status (/Accepted/Rejected/Counter)', '') or '').strip()
-        if current_status in ['Accepted', 'Rejected', 'Closed', 'STP']:
+        if current_status in ['Accepted', 'Rejected', 'Closed', 'STP'] or is_do_not_resubmit(current_status):
             continue
 
         # Get Zillow URL from hyperlink map

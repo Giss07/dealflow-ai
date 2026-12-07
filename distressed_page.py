@@ -111,6 +111,7 @@ def _mark_tracker(cards):
             hit = tracker_sheet.find_property(c["address"])
             c["tracker"] = hit["where"] if hit else None
             c["tracker_row"] = hit["row"] if hit else None
+            c["tracker_tab"] = hit["tab"] if hit else None
         return None
     except Exception as e:
         logger.warning(f"[distressed] tracker lookup failed: {e}")

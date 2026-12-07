@@ -116,6 +116,8 @@ function rerenderCard(i) {
 function trackerButton(c, i) {
   if (added[c.address]) return `<button type="button" class="tracker done" disabled>✓ In tracker</button>`;
   if (c.tracker === 'tracker') return `<button type="button" class="tracker exists" disabled title="Row ${c.tracker_row}">Already in tracker</button>`;
+  if (c.tracker === 'archive' && c.tracker_tab === 'Do_Not_Resubmit')
+    return `<button type="button" class="tracker exists" disabled title="Do_Not_Resubmit row ${c.tracker_row}">Already in tracker (Do Not Resubmit)</button>`;
   if (c.tracker === 'archive') return `<button type="button" class="tracker exists" disabled title="Archive row ${c.tracker_row}">Already in tracker (archive)</button>`;
   return `<button type="button" class="tracker" onclick="openConfirm(${i})">Add to Tracker</button>`;
 }

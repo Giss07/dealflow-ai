@@ -47,7 +47,8 @@ VALUES = [HEADER,
           row("Other", "6 Nodate Dr, Banning, CA 92220", "260,000", "", "Sent"),                    # 9: no date → no
           row("Other", "7 Lookup Err, Fresno, CA 93703", "165,000", "10/1/2026", "Sent "),          # 10: exactly 60 days, "Sent " (trailing space) → yes
           row("Other", "8 Old Ave, Fresno, CA 93702", "150,000", "9/30/2026", "Sent"),              # 11: 61 days → no
-          row("Other", "3666 Ada Ct, Riverside, CA 92505", "415,000", "12/30/2025", "Sent")]        # 12: 335 days → no
+          row("Other", "3666 Ada Ct, Riverside, CA 92505", "415,000", "12/30/2025", "Sent"),        # 12: 335 days → no
+          row("Other", "13 Never Ln, Fresno, CA 93702", "150,000", "11/10/2026", "Do Not Resubmit")]  # 13: no
 LINKS = {2: "https://www.zillow.com/homedetails/4151-E-Nevada/1_zpid/"}
 
 ZILLOW = {}            # address → check_listing result
@@ -94,7 +95,8 @@ def test_parsing():
 def test_qualifying():
     print("\n=== Which rows qualify ===")
     rows = [r["row"] for r in af.qualifying_rows(VALUES, LINKS, TODAY)]
-    check("Other + Sent + 14 to 60 days old only (both ends count; a trailing space still counts)",
+    check("Other + Sent + 14 to 60 days old only (both ends count; a trailing space still counts; "
+          "Do Not Resubmit never)",
           rows == [2, 4, 7, 8, 10], rows)
     q = af.qualifying_rows(VALUES, LINKS, TODAY)[0]
     check("carries the sent date as typed, the offer and the sheet link",

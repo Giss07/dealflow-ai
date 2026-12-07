@@ -22,6 +22,7 @@ fetched in full.
 
 import os
 import sys
+import types
 import hashlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -626,6 +627,117 @@ def test_final_verification_and_alert_priority():
           [(a["type"], a.get("confidence")) for a in sent])
 
 
+class FakeDNRSheet(FakeSheet):
+    """A tracker whose spreadsheet also has a Do_Not_Resubmit tab."""
+    def __init__(self, records=None, dnr_addresses=()):
+        super().__init__(records)
+        tab = types.SimpleNamespace(col_values=lambda n: ["Address", *dnr_addresses] if n == 3 else [])
+        self.spreadsheet = types.SimpleNamespace(
+            worksheet=lambda name: tab if name == "Do_Not_Resubmit" else (_ for _ in ()).throw(KeyError(name)))
+
+
+def _run_dnr(msg, records, dnr_addresses=(), send_ok=True):
+    """One email through read_christian_emails with Resend stubbed.
+    Returns (alerts, sheet, ledger_writes, warnings_sent)."""
+    import dealflow_updater as du
+    import database
+    import email_sender
+
+    fake = FakeIMAP({"1": msg})
+    sheet = FakeDNRSheet(records, dnr_addresses)
+    written, sent = [], []
+    orig = (du.imaplib.IMAP4_SSL, database.load_processed_message_ids, database.mark_email_processed,
+            du.CHRISTIAN_GMAIL, du.CHRISTIAN_APP_PASSWORD, email_sender.send_via_resend, du._audit_log_alert)
+    du.imaplib.IMAP4_SSL = lambda host, **kw: fake
+    database.load_processed_message_ids = lambda since_days=7: set()
+    database.mark_email_processed = lambda m, subject=None: written.append(m)
+    du.CHRISTIAN_GMAIL, du.CHRISTIAN_APP_PASSWORD = "fake@example.com", "fake-pw"
+    email_sender.send_via_resend = lambda to, subj, html, plain=None, **kw: (sent.append((list(to), subj, html)) or (send_ok, None if send_ok else "HTTP 500"))
+    du._audit_log_alert = lambda *a, **k: None
+    try:
+        alerts = du.read_christian_emails(sheet, records)
+    finally:
+        (du.imaplib.IMAP4_SSL, database.load_processed_message_ids, database.mark_email_processed,
+         du.CHRISTIAN_GMAIL, du.CHRISTIAN_APP_PASSWORD, email_sender.send_via_resend, du._audit_log_alert) = orig
+    return alerts, sheet, written, sent
+
+
+def test_do_not_resubmit():
+    print("\n=== Do Not Resubmit: never changed, warning instead of the normal alert ===")
+    import dealflow_updater as du
+    owner_and_agent = ["gescobarrei@gmail.com", "natalietheinvestor@gmail.com"]
+    check("Do Not Resubmit is on the protected list with Accepted and STP",
+          {"Accepted", "STP", "Do Not Resubmit"} <= set(du.COUNTER_KEEPS_STATUS))
+    check("status match ignores case and stray spaces",
+          du.is_do_not_resubmit("Do Not Resubmit ") and du.is_do_not_resubmit("do  not resubmit")
+          and not du.is_do_not_resubmit("Resubmit"))
+
+    rec = _record(None, "")
+    rec[STATUS_COL] = "Do Not Resubmit"
+    alerts, sheet, written, sent = _run_dnr(_counter_email("<dnr-counter@x>", 217500), [rec])
+    check("counter on a Do Not Resubmit row: nothing written to the sheet", sheet.updates == [], sheet.updates)
+    check("…no normal counter alert", alerts == [], alerts)
+    check("…one warning to the owner and the agent, in the owner's words",
+          len(sent) == 1 and sent[0][0] == owner_and_agent
+          and sent[0][1] == f"HUD sent counter on {GURNSEY}, marked Do Not Resubmit – do NOT resubmit"
+          and "$217,500" in sent[0][2], sent)
+    check("…and the email is ledgered (warned once)", written == ["<dnr-counter@x>"])
+
+    msg = dict(subject="Fwd: Bid Acceptance Notification: 049-211320; 4271 Council Trl, Copperopolis, CA 95228",
+               sender="Natalie Serna <natalie@example.com>", date="Tue, 13 Oct 2026 12:41:32 -0700",
+               msg_id="<dnr-accept@x>",
+               body=f"Property Address: {COUNCIL} Congratulations! Your bid has been provisionally accepted.")
+    council = {"Address": COUNCIL, "Purchase Contract Price": 285000, "Counter Price": "", "Counter Date": "",
+               STATUS_COL: "Do Not Resubmit ", "Notes": "", "Alert Sent": "", "HUD Case #": "049-211320"}
+    alerts, sheet, written, sent = _run_dnr(msg, [council])
+    check("acceptance on a Do Not Resubmit row (stray space): no write, no alert, an acceptance warning",
+          sheet.updates == [] and alerts == [] and len(sent) == 1
+          and sent[0][1] == f"HUD sent acceptance on {COUNCIL}, marked Do Not Resubmit – do NOT resubmit", (sheet.updates, sent))
+
+    other = _record(None, "")
+    other["Address"] = "9 Other St, Fresno, CA 93702"
+    alerts, sheet, written, sent = _run_dnr(_counter_email("<dnr-tab@x>", 217500), [other], dnr_addresses=[GURNSEY])
+    check("an address only on the Do_Not_Resubmit tab is found → warning, no writes",
+          sheet.updates == [] and alerts == [] and len(sent) == 1 and GURNSEY in sent[0][1], (sheet.updates, sent))
+
+    alerts, sheet, written, sent = _run_dnr(_counter_email("<dnr-fail@x>", 217500), [rec], send_ok=False)
+    check("a failed warning is not ledgered (retried next run)", len(sent) == 1 and written == [], written)
+
+    rej = dict(subject="Fwd: HUD - Bid Results - 043-746923", sender="Natalie Serna <natalie@example.com>",
+               date="Fri, 2 Oct 2026 10:22:09 -0700", msg_id="<dnr-rej@x>",
+               body=f"Address: {GURNSEY} We regret to inform you that your bid was not accepted.")
+    alerts, sheet, written, sent = _run_dnr(rej, [rec])
+    check("rejection on a Do Not Resubmit row: no write, no alert, no warning",
+          sheet.updates == [] and alerts == [] and sent == [] and written == ["<dnr-rej@x>"], (sheet.updates, sent, written))
+
+    normal = _record(None, "")
+    normal[STATUS_COL] = "Sent"
+    alerts, sheet, written, sent = _run_dnr(_counter_email("<dnr-normal@x>", 217500), [normal])
+    check("a normal row is untouched by this: Status set to Counter, no warning",
+          sheet.writes_to(STATUS_COL) == [(2, "Counter")] and sent == [], (sheet.writes_to(STATUS_COL), sent))
+
+    # The daily Zillow check never turns a Do Not Resubmit row into STP / Pending.
+    zrec = _record(None, "")
+    zrec[STATUS_COL] = "Do Not Resubmit"
+    zsheet = FakeSheet([zrec])
+    looked_up = []
+    orig = (du.read_christian_emails, du.check_existing_counter_alerts, du.get_zillow_urls_from_sheet,
+            du._check_zillow_status_owin, du.send_alerts, du.time.sleep)
+    du.read_christian_emails = lambda s, r: []
+    du.check_existing_counter_alerts = lambda r, s, h: []
+    du.get_zillow_urls_from_sheet = lambda: {}
+    du._check_zillow_status_owin = lambda a, zillow_url=None: looked_up.append(a) or "sold"
+    du.send_alerts = lambda a, b=[]: set()
+    du.time.sleep = lambda s: None
+    try:
+        du.run_full(zsheet, [zrec], list(FakeSheet.HEADERS), FakeSheet.HEADERS.index(STATUS_COL) + 1)
+    finally:
+        (du.read_christian_emails, du.check_existing_counter_alerts, du.get_zillow_urls_from_sheet,
+         du._check_zillow_status_owin, du.send_alerts, du.time.sleep) = orig
+    check("daily Zillow check skips it: no lookup, Status never set to STP", looked_up == [] and zsheet.updates == [],
+          (looked_up, zsheet.updates))
+
+
 if __name__ == "__main__":
     run()
     test_alert_once_per_email()
@@ -634,5 +746,6 @@ if __name__ == "__main__":
     test_counter_status_rule()
     test_informational_notice_and_padded_status()
     test_final_verification_and_alert_priority()
+    test_do_not_resubmit()
     print(f"\n=== {'ALL PASS' if not FAILS else str(len(FAILS)) + ' FAILED: ' + ', '.join(FAILS)} ===")
     sys.exit(1 if FAILS else 0)

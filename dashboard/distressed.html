@@ -66,7 +66,7 @@ function afterTrackerAdd(i) { renderLists(); }           // the card moves to "S
 // One line in "Sent to tracker" / "Passed", with Undo back to the main list.
 function decidedRow(c, i) {
   const why = c.decision === 'passed' ? (c.pass_reason || 'No reason')
-            : c.tracker_row ? `Row ${c.tracker_row}${c.tracker === 'archive' ? ' (archive)' : ''}` : 'In tracker';
+            : c.tracker_row ? `Row ${c.tracker_row}${c.tracker_tab === 'Do_Not_Resubmit' ? ' (Do Not Resubmit)' : c.tracker === 'archive' ? ' (archive)' : ''}` : 'In tracker';
   return `
     <div class="urow done">
       <div class="ua" title="${esc(c.address)}">${esc(c.street)}<span class="ur">, ${esc(c.city)}</span></div>

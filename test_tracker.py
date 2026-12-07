@@ -44,9 +44,12 @@ class Resp:
 
 
 class FakeSheets:
-    def __init__(self, tracker, stp=(), closed=()):
+    def __init__(self, tracker, stp=(), closed=(), dnr=None):
         self.cols = {"Properties_Offer_Tracker_Template": ["Address", *tracker],
                      "Archive_STP": ["Address", *stp], "Archive_Closed": ["Address", *closed]}
+        if dnr is not None:                                   # the Do_Not_Resubmit tab exists
+            self.cols["Do_Not_Resubmit"] = ["Address", *dnr]
+        self.move_on_write = None
         self.batches = []
 
     def get(self, url, params=None):
@@ -58,7 +61,13 @@ class FakeSheets:
                 out.append({"values": [self.cols[tab][1:]]})
             return Resp({"valueRanges": out})
         if "/values/" in url:
-            tab = url.split("/values/")[1].split("'")[1]
+            rng = url.split("/values/")[1]
+            tab = rng.split("'")[1]
+            cell = rng.split("!")[1]
+            if cell[1:].isdigit():                          # one cell, e.g. C5
+                n = int(cell[1:])
+                col = self.cols[tab]
+                return Resp({"values": [[col[n - 1]]] if n <= len(col) else []})
             return Resp({"values": [self.cols[tab]]})
         return Resp({"sheets": [
             {"properties": {"sheetId": 516040325, "title": "Properties_Offer_Tracker_Template", "index": 0,
@@ -66,10 +75,22 @@ class FakeSheets:
             {"properties": {"sheetId": 1, "title": "Archive_STP", "index": 2, "gridProperties": {}}},
             {"properties": {"sheetId": 2, "title": "Archive_Closed", "index": 3, "gridProperties": {}}},
             {"properties": {"sheetId": 3, "title": "Dashboard", "index": 4, "gridProperties": {}}},
-        ]})
+        ] + ([{"properties": {"sheetId": 4, "title": "Do_Not_Resubmit", "index": 7, "gridProperties": {}}}]
+             if "Do_Not_Resubmit" in self.cols else [])})
 
     def post(self, url, json=None):
         self.batches.append(json["requests"])
+        col = self.cols["Properties_Offer_Tracker_Template"]
+        for r in json["requests"]:                          # a new address in C shows up in later reads
+            u = r.get("updateCells")
+            if u and u["range"]["startColumnIndex"] == 2:
+                row = u["range"]["startRowIndex"] + 1
+                while len(col) < row:
+                    col.append("")
+                col[row - 1] = u["rows"][0]["values"][0].get("userEnteredValue", {}).get("stringValue", "")
+        if self.move_on_write:                              # the Apps Script moves a row out mid-write
+            del col[self.move_on_write - 1]
+            self.move_on_write = None
         return Resp({"replies": []})
 
 
@@ -144,6 +165,13 @@ def test_add_row():
     r3 = ts.add_property("3060 Linder, Hemet, CA 92545", "", 1, 1, 1, [])
     check("in Archive_STP → 'archive', nothing written", r3["status"] == "exists" and r3["where"] == "archive"
           and fake3.batches == [], r3)
+    fake4 = FakeSheets(TRACKER, dnr=["912 Avenue B, Calimesa, CA 92320"])
+    use(fake4)
+    r4 = ts.add_property("912 Avenue B, Calimesa, CA 92320", "", 1, 1, 1, [])
+    check("on the Do_Not_Resubmit tab → already in tracker, tab named, nothing written",
+          r4["status"] == "exists" and r4["tab"] == "Do_Not_Resubmit" and fake4.batches == [], r4)
+    use(FakeSheets(TRACKER))
+    check("no Do_Not_Resubmit tab yet → still works", ts.find_property("912 Avenue B, Calimesa, CA 92320") is None)
 
 
 def test_endpoint():
