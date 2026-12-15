@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#0f172a">
+<title>Wholesaler Deals — DealFlow</title>
+{% include "_deal_style.html" %}
+<style>
+  .newdeal { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; margin-bottom: 18px; }
+  .newdeal summary { cursor: pointer; padding: 14px 16px; font-weight: 700; list-style: none; display: flex; justify-content: space-between; }
+  .newdeal summary::-webkit-details-marker { display: none; }
+  .newdeal summary::after { content: '＋'; color: var(--muted); }
+  .newdeal[open] summary::after { content: '－'; }
+  .form { padding: 0 16px 16px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
+  .form .full { grid-column: 1 / -1; }
+  .form h3 { grid-column: 1 / -1; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin-top: 6px; }
+  .form label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  .form input, .form select, .form textarea { width: 100%; font-size: 16px; padding: 10px 12px; border-radius: 10px;
+         border: 1px solid var(--line); background: var(--bg); color: var(--text); font-family: inherit; }
+  .form textarea { min-height: 70px; }
+  .form .save { grid-column: 1 / -1; display: flex; gap: 12px; align-items: center; }
+  .form .save button { padding: 12px 22px; border: 0; border-radius: 10px; background: var(--blue); color: #fff; font-size: 16px; font-weight: 600; cursor: pointer; }
+  .deals { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; }
+  .deal { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+  .deal.good { border-color: #166534; } .deal.neg { border-color: #854d0e; } .deal.pass { border-color: #7f1d1d; }
+  .tag.pass { background: #7f1d1d; color: #fca5a5; }
+  .from { color: var(--muted); font-size: 13px; line-height: 1.4; }
+  .from b { color: var(--text); font-weight: 600; }
+  .due { color: #fca5a5; font-weight: 600; }
+  .vs { display: grid; grid-template-columns: auto 1fr 1fr; gap: 6px 12px; font-size: 14px; font-variant-numeric: tabular-nums; align-items: baseline; }
+  .vs .h { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+  .vs .k { color: var(--muted); font-size: 13px; }
+  .vs .mine { font-weight: 700; }
+  .gap { font-size: 15px; font-weight: 700; }
+  .gap.good { color: var(--green); } .gap.neg { color: var(--yellow); } .gap.pass { color: #fca5a5; }
+  .comps { font-size: 12px; color: var(--muted); line-height: 1.5; }
+  .comps a { color: #93c5fd; }
+  .row2 { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+  .row2 a { color: #93c5fd; }
+  .row2 select { font-size: 14px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+  .notes { font-size: 13px; color: #cbd5e1; white-space: pre-wrap; }
+  .people { margin-top: 26px; }
+  .people h2 { font-size: 16px; margin-bottom: 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; background: var(--panel); border-radius: 12px; overflow: hidden; }
+  th, td { text-align: left; padding: 9px 12px; border-top: 1px solid var(--line); }
+  th { color: var(--muted); font-size: 12px; font-weight: 600; border-top: 0; }
+  td.n { font-variant-numeric: tabular-nums; text-align: right; } th.n { text-align: right; }
+  .spin { color: var(--muted); font-size: 13px; }
+  @media (max-width: 600px) { .form { grid-template-columns: 1fr; } .deals { grid-template-columns: 1fr; }
+    table th:nth-child(3), table td:nth-child(3), table th:nth-child(4), table td:nth-child(4) { display: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Wholesaler Deals</h1>
+    <a class="back" href="/">← Dashboard</a>
+  </header>
+  <nav class="nav"><a href="/distressed">Distressed Deals</a><a href="/analyze">Analyze Address</a><a class="on" href="/wholesaler-deals">Wholesaler Deals</a></nav>
+
+  <details class="newdeal" id="newdeal">
+    <summary>New deal from a wholesaler</summary>
+    <form class="form" id="deal-form" autocomplete="off">
+      <h3>From</h3>
+      <div><label for="f-name">Wholesaler name</label><input id="f-name" list="known" placeholder="Start typing — known wholesalers fill in"></div>
+      <div><label for="f-company">Company</label><input id="f-company"></div>
+      <div><label for="f-phone">Phone</label><input id="f-phone" type="tel"></div>
+      <div><label for="f-email">Email</label><input id="f-email" type="email"></div>
+      <div><label for="f-source">Came from</label><select id="f-source">{% for s in sources %}<option>{{ s }}</option>{% endfor %}</select></div>
+      <div><label for="f-received">Date received</label><input id="f-received" type="date"></div>
+      <h3>Deal</h3>
+      <div class="full"><label for="f-address">Property address</label><input id="f-address" placeholder="123 Main St, City, CA 92000"></div>
+      <div><label for="f-asking">Their asking price</label><input id="f-asking" type="number" inputmode="numeric" step="1000"></div>
+      <div><label for="f-arv">Their ARV</label><input id="f-arv" type="number" inputmode="numeric" step="1000"></div>
+      <div><label for="f-rehab">Their rehab estimate</label><input id="f-rehab" type="number" inputmode="numeric" step="1000"></div>
+      <div><label for="f-deadline">Deadline to decide</label><input id="f-deadline" type="date"></div>
+      <div class="full"><label for="f-photos">Photos link</label><input id="f-photos" type="url" placeholder="https://…"></div>
+      <div class="full"><label for="f-notes">Notes</label><textarea id="f-notes"></textarea></div>
+      <div class="save"><button type="submit" id="f-save">Save &amp; analyze</button><span class="error" id="f-err"></span></div>
+    </form>
+  </details>
+  <datalist id="known"></datalist>
+
+  <div class="status" id="status"></div>
+  <div class="deals" id="deals"></div>
+  <div class="people" id="people"></div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money = v => (typeof v === 'number' && isFinite(v)) ? '$' + Math.round(v).toLocaleString('en-US') : '—';
+const signed = v => (typeof v === 'number' && isFinite(v)) ? (v > 0 ? '+' : v < 0 ? '−' : '') + money(Math.abs(v)) : '—';
+const STATUSES = {{ statuses|tojson }};
+let people = [], pollTimer = null;
+
+$('f-received').value = new Date().toLocaleDateString('en-CA');
+
+function shortDate(s) {
+  const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return m ? `${+m[2]}/${+m[3]}` : (s || '');
+}
+function daysUntil(s) {
+  const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  const d = new Date(+m[1], +m[2] - 1, +m[3]), t = new Date(); t.setHours(0, 0, 0, 0);
+  return Math.round((d - t) / 864e5);
+}
+
+function dealHtml(d) {
+  const tone = {'GOOD DEAL': 'good', 'NEGOTIATE': 'neg', 'PASS': 'pass'}[d.tag] || '';
+  const tagCls = {'GOOD DEAL': 'good', 'NEGOTIATE': 'offer', 'PASS': 'pass'}[d.tag] || 'gray';
+  const analyzing = d.analysis === 'running';
+  const w = d.wholesaler || {};
+  const left = daysUntil(d.deadline);
+  const due = d.deadline ? `deadline ${shortDate(d.deadline)}${left != null ? (left < 0 ? ' (passed)' : left === 0 ? ' (today)' : ` (${left} day${left === 1 ? '' : 's'})`) : ''}` : '';
+  const gap = d.gap == null ? '' : d.gap <= 0
+    ? `Asking is ${money(-d.gap)} under my max offer (${(Math.abs(d.gap_pct) * 100).toFixed(1)}%)`
+    : `Asking is ${money(d.gap)} over my max offer (${(d.gap_pct * 100).toFixed(1)}%)`;
+  return `
+    <article class="deal ${tone}">
+      <div class="head"><div><div class="addr">${esc(d.address.split(',')[0])}</div>
+        <div class="city">${esc(d.address.split(',').slice(1).join(',').trim())}</div></div>
+        ${analyzing ? '<span class="spin">Analyzing…</span>' : d.tag ? `<span class="tag ${tagCls}">${esc(d.tag)}</span>` : ''}</div>
+      <div class="from">From <b>${esc(w.name || w.company || '—')}</b>${w.company && w.name ? ' · ' + esc(w.company) : ''}
+        · ${esc(d.source || '')} · received ${esc(shortDate(d.received))}${due ? ` · <span class="${left != null && left <= 2 ? 'due' : ''}">${esc(due)}</span>` : ''}
+        ${w.phone ? `<br><a href="tel:${esc(w.phone)}">${esc(w.phone)}</a>` : ''}${w.email ? ` · <a href="mailto:${esc(w.email)}">${esc(w.email)}</a>` : ''}</div>
+      ${analyzing ? '<div class="spin">Pulling sold comps and running your numbers — about a minute.</div>' : d.error ? `<div class="error">Analysis failed: ${esc(d.error)}</div>` : `
+      <div class="vs">
+        <span></span><span class="h">Mine</span><span class="h">Theirs</span>
+        <span class="k">ARV</span><span class="mine">${money(d.my_arv)}</span><span>${money(d.their_arv)}${d.arv_diff != null ? ` <span class="k">(${signed(d.arv_diff)})</span>` : ''}</span>
+        <span class="k">Rehab</span><span class="mine">${money(d.my_rehab)}</span><span>${money(d.their_rehab)}</span>
+        <span class="k">Price</span><span class="mine">${money(d.my_mao)} <span class="k">max</span></span><span>${money(d.asking)} <span class="k">asking</span></span>
+      </div>
+      ${gap ? `<div class="gap ${tone}">${gap}</div>` : d.unpriced_reason ? `<div class="note">No max offer: ${esc(d.unpriced_reason)}</div>` : ''}
+      ${d.arv_explain ? `<div class="arvcalc">ARV: ${esc(d.arv_explain)}</div>` : ''}
+      ${d.comps.length ? `<div class="comps">Comps: ${d.comps.map(c => `${c.url ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.address.split(',')[0])}</a>` : esc(c.address.split(',')[0])} ${money(c.sold_price)}`).join(' · ')}</div>` : ''}`}
+      ${d.notes ? `<div class="notes">${esc(d.notes)}</div>` : ''}
+      <div class="row2">
+        <select onchange="setStatus(${d.id}, this)" aria-label="Status">${STATUSES.map(s => `<option${s === d.status ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select>
+        ${d.photos_url ? `<a href="${esc(d.photos_url)}" target="_blank" rel="noopener">Photos</a>` : ''}
+        ${d.analysis_id && !analyzing ? `<a href="/analyze#${d.analysis_id}">Full analysis</a>` : ''}
+        ${d.zillow_url ? `<a href="${esc(d.zillow_url)}" target="_blank" rel="noopener">Zillow</a>` : ''}
+      </div>
+    </article>`;
+}
+
+function render(data) {
+  people = data.wholesalers;
+  $('known').innerHTML = people.map(p => `<option value="${esc(p.name || p.company)}">${esc([p.company, p.phone].filter(Boolean).join(' · '))}</option>`).join('');
+  const n = data.deals.length;
+  $('status').innerHTML = `${n} deal${n === 1 ? '' : 's'}` + (data.sheet_url ? ` · <a href="${esc(data.sheet_url)}" target="_blank" rel="noopener">Wholesaler Deals sheet</a>` : ' · <span class="error">Sheet not connected yet</span>');
+  $('deals').innerHTML = n ? data.deals.map(dealHtml).join('') : '<div class="empty">No deals yet — add the first one above.</div>';
+  if (!n) $('newdeal').open = true;
+  $('people').innerHTML = people.length ? `<h2>Wholesalers</h2><table><thead><tr><th>Name</th><th>Company</th><th>Phone</th><th>Email</th><th class="n">Deals</th><th class="n">Good</th></tr></thead><tbody>${
+    people.map(p => `<tr><td>${esc(p.name || '—')}</td><td>${esc(p.company || '')}</td><td>${p.phone ? `<a href="tel:${esc(p.phone)}">${esc(p.phone)}</a>` : ''}</td><td>${p.email ? `<a href="mailto:${esc(p.email)}">${esc(p.email)}</a>` : ''}</td><td class="n">${p.deals}</td><td class="n">${p.good}${p.deals ? ` <span class="k" style="color:var(--muted)">(${Math.round(100 * p.good / p.deals)}%)</span>` : ''}</td></tr>`).join('')
+  }</tbody></table>` : '';
+  clearTimeout(pollTimer);
+  if (data.deals.some(d => d.analysis === 'running')) pollTimer = setTimeout(load, 3000);
+}
+
+async function load() {
+  try {
+    const r = await fetch('/api/wholesale/deals');
+    if (r.status === 401) { location.href = '/login'; return; }
+    render(await r.json());
+  } catch (e) { $('status').innerHTML = `<span class="error">Couldn’t load deals: ${esc(e.message)}</span>`; }
+}
+
+$('f-name').addEventListener('change', () => {          // a known wholesaler fills in the rest
+  const p = people.find(x => (x.name || x.company) === $('f-name').value);
+  if (!p) return;
+  if (!$('f-company').value) $('f-company').value = p.company || '';
+  if (!$('f-phone').value) $('f-phone').value = p.phone || '';
+  if (!$('f-email').value) $('f-email').value = p.email || '';
+});
+
+$('deal-form').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  $('f-save').disabled = true; $('f-err').textContent = '';
+  const v = id => $(id).value.trim();
+  try {
+    const r = await fetch('/api/wholesale/deals', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({name: v('f-name'), company: v('f-company'), phone: v('f-phone'), email: v('f-email'),
+                            source: v('f-source'), received: v('f-received'), address: v('f-address'),
+                            asking: v('f-asking'), their_arv: v('f-arv'), their_rehab: v('f-rehab'),
+                            deadline: v('f-deadline'), photos_url: v('f-photos'), notes: $('f-notes').value})
+    });
+    if (r.status === 401) { location.href = '/login'; return; }
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'Could not save');
+    ['f-name', 'f-company', 'f-phone', 'f-email', 'f-address', 'f-asking', 'f-arv', 'f-rehab', 'f-deadline', 'f-photos', 'f-notes']
+      .forEach(id => { $(id).value = ''; });
+    $('newdeal').open = false;
+    load();
+  } catch (e) { $('f-err').textContent = e.message; }
+  finally { $('f-save').disabled = false; }
+});
+
+async function setStatus(id, sel) {
+  try {
+    const r = await fetch(`/api/wholesale/deals/${id}/status`, {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                                                 body: JSON.stringify({status: sel.value})});
+    if (!r.ok) throw new Error((await r.json()).error || 'Could not save');
+  } catch (e) { alert(e.message); load(); }
+}
+
+load();
+</script>
+</body>
+</html>

@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Settings — DealFlow</title>
+<style>
+  :root { --bg: #0f172a; --panel: #1e293b; --line: #334155; --text: #e2e8f0; --muted: #94a3b8; --blue: #3b82f6; }
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: var(--bg); color: var(--text);
+         margin: 0; padding: 16px; }
+  .wrap { max-width: 560px; margin: 0 auto; }
+  header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+  h1 { font-size: 22px; margin: 0; }
+  h2 { font-size: 15px; margin: 0 0 4px; }
+  a { color: #93c5fd; }
+  .back { color: var(--muted); text-decoration: none; font-size: 14px; }
+  .box { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin-bottom: 14px; }
+  .hint { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+  label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
+  input[type=text], input[type=tel] { width: 100%; font-size: 16px; padding: 10px 12px; border-radius: 10px;
+         border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+  input[type=file] { color: var(--text); font-size: 14px; margin-top: 6px; }
+  button { margin-top: 14px; padding: 11px 18px; border: 0; border-radius: 10px; background: var(--blue); color: #fff;
+           font-size: 15px; font-weight: 600; cursor: pointer; }
+  .ok { color: #86efac; font-size: 13px; margin-top: 8px; }
+  .err { color: #fca5a5; font-size: 13px; margin-top: 8px; }
+  .pill { font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 999px; }
+  .pill.on { background: #14532d; color: #86efac; } .pill.off { background: #7c2d12; color: #fdba74; }
+</style>
+</head>
+<body><div class="wrap">
+  <header><h1>Settings</h1><a class="back" href="/">← Dashboard</a></header>
+
+  <div class="box">
+    <h2>Email Agent — you</h2>
+    <p class="hint">Signs the offers you email to listing agents yourself.</p>
+    <form method="post" action="/settings">
+      <label for="name">Your name</label>
+      <input id="name" name="name" type="text" value="{{ me.name }}" autocomplete="name">
+      <label for="email">Your email (shown under your name)</label>
+      <input id="email" name="email" type="text" value="{{ me.email }}" autocomplete="email">
+      <button type="submit">Save</button>
+      {% if saved %}<div class="ok">Saved.</div>{% endif %}
+    </form>
+  </div>
+
+  <div class="box">
+    <h2>Proof of funds</h2>
+    <p class="hint">Uploaded once; you choose per email whether to attach it.</p>
+    {% if pof_name %}<p>Current: <a href="/settings/pof" target="_blank" rel="noopener">{{ pof_name }}</a></p>{% else %}<p class="hint">None uploaded yet.</p>{% endif %}
+    <form method="post" action="/settings/pof" enctype="multipart/form-data">
+      <input type="file" name="pof" accept="application/pdf">
+      <button type="submit">{{ 'Replace' if pof_name else 'Upload' }} PDF</button>
+      {% if uploaded %}<div class="ok">Uploaded.</div>{% endif %}
+      {% if error %}<div class="err">{{ error }}</div>{% endif %}
+    </form>
+  </div>
+
+  <div class="box">
+    <h2>Connections</h2>
+    <p>Gmail <span class="pill {{ 'on' if gmail_connected else 'off' }}">{{ 'connected' if gmail_connected else 'not connected' }}</span></p>
+    <p>My Direct Offers sheet:
+      {% if sheet_id %}<a href="https://docs.google.com/spreadsheets/d/{{ sheet_id }}" target="_blank" rel="noopener">open</a>{% else %}<span class="pill off">not set up</span>{% endif %}</p>
+  </div>
+</div></body></html>

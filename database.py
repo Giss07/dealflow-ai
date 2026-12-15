@@ -76,7 +76,7 @@ def get_session():
 
 
 # --- Models ---
-from sqlalchemy import Column, Integer, Float, String, Text, DateTime, Boolean
+from sqlalchemy import Column, Integer, Float, String, Text, DateTime, Boolean, LargeBinary
 from sqlalchemy.orm import declarative_base
 
 Base = declarative_base()
@@ -350,6 +350,110 @@ class FollowupReminder(Base):
     sent_date = Column(String(30))                    # the row's Sent Date, as typed
     offer = Column(String(50))                        # the row's offer (column E), as typed
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class DirectOffer(Base):
+    """An offer the owner emails to a listing agent herself (Email Agent on a
+    Distressed Deals / Analyze Address card) — never through the agent's
+    tracker. direct_offers.py creates the Gmail draft, notices when it is sent,
+    follows up in the same thread and records everything in the owner's
+    "My Direct Offers" sheet.
+
+    status: draft → sent → done / replied / stopped (pending_sold / by_owner)
+            / draft_deleted
+    """
+    __tablename__ = "direct_offers"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    address_key = Column(String(255), index=True)     # tracker_sheet.address_key street|zip
+    address = Column(String(255))
+    zip_code = Column(String(10))
+    zillow_url = Column(String(500))
+    offer = Column(Float)
+    arv = Column(Float)
+    rehab = Column(Float)
+    agent_name = Column(String(200))
+    agent_email = Column(String(200))
+    agent_phone = Column(String(50))
+    agent_brokerage = Column(String(200))
+    subject = Column(String(500))
+    body = Column(Text)
+    attached_pof = Column(Boolean, default=False)
+    gmail_draft_id = Column(String(100))
+    gmail_thread_id = Column(String(100))
+    status = Column(String(30), default="draft")
+    stop_reason = Column(String(200))
+    sent_at = Column(DateTime)                         # UTC, when the owner pressed Send in Gmail
+    followups_sent = Column(Integer, default=0)
+    last_followup_at = Column(DateTime)
+    replied_at = Column(DateTime)
+    listing_checked_at = Column(DateTime)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow)
+
+
+class Wholesaler(Base):
+    """Someone who sends the owner deals (Wholesaler Deals page)."""
+    __tablename__ = "wholesalers"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String(200))
+    company = Column(String(200))
+    phone = Column(String(50))
+    email = Column(String(200))
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class WholesalerDeal(Base):
+    """A deal another wholesaler sent the owner, run through Analyze Address
+    (analysis_id) and compared with their numbers. Never part of the agent's
+    offer tracker; mirrored to the owner's own "Wholesaler Deals" sheet.
+
+    status: New / Analyzing / Offer made / Under contract / Passed / Closed
+    tag (from the analysis): GOOD DEAL / NEGOTIATE / PASS / CAN'T PRICE
+    """
+    __tablename__ = "wholesaler_deals"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    wholesaler_id = Column(Integer, index=True)
+    received_date = Column(String(20))                 # as entered (YYYY-MM-DD)
+    source = Column(String(50))
+    address = Column(String(500))
+    asking = Column(Float)
+    their_arv = Column(Float)
+    their_rehab = Column(Float)
+    deadline = Column(String(30))
+    photos_url = Column(String(1000))
+    notes = Column(Text)
+    status = Column(String(30), default="New")
+    analysis_id = Column(Integer)
+    my_arv = Column(Float)
+    my_rehab = Column(Float)
+    my_mao = Column(Float)
+    tag = Column(String(20))
+    result = Column(Text)                              # JSON: comps, ARV calculation, Zillow link
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow)
+
+
+class AppSetting(Base):
+    """Owner settings (key → text), e.g. direct_name, direct_phone."""
+    __tablename__ = "app_settings"
+
+    key = Column(String(100), primary_key=True)
+    value = Column(Text)
+    updated_at = Column(DateTime, default=datetime.utcnow)
+
+
+class StoredFile(Base):
+    """A file the owner uploaded once, e.g. the proof of funds PDF (name 'pof')."""
+    __tablename__ = "stored_files"
+
+    name = Column(String(100), primary_key=True)
+    filename = Column(String(255))
+    content_type = Column(String(100))
+    data = Column(LargeBinary)
+    uploaded_at = Column(DateTime, default=datetime.utcnow)
 
 
 class PropertyDecision(Base):

@@ -1047,6 +1047,23 @@ def run_agent_followups():
         logger.error(f"[FOLLOWUP] run failed: {e}", exc_info=True)
 
 
+def run_direct_followups():
+    """Every 15 min: the owner's own offers to listing agents (direct_offers.py).
+
+    Notices when she sends a Gmail draft, when the agent replies and when the
+    listing goes pending / sold; sends the day 2 / 5 / 10 follow-ups in the
+    same Gmail thread, Mon–Fri 9 AM–5 PM Pacific only (the gate is inside).
+    Off until GMAIL_OAUTH_JSON is set.
+    """
+    if not os.getenv("GMAIL_OAUTH_JSON"):
+        return
+    try:
+        import direct_offers
+        direct_offers.run()
+    except Exception as e:
+        logger.error(f"[DIRECT_FOLLOWUPS] run failed: {e}", exc_info=True)
+
+
 def select_due_properties():
     """Decide which PreForeclosure IDs to scan today, by tier.
 
@@ -1447,6 +1464,10 @@ if __name__ == "__main__":
         schedule.every().day.at("16:00").do(run_agent_followups)   # 9AM PDT
         schedule.every().day.at("17:00").do(run_agent_followups)   # 9AM PST
 
+    # Direct offers (Email Agent): sent-draft / reply / pending-sold checks and
+    # day 2 / 5 / 10 follow-ups — every 15 min; sends only Mon–Fri 9–5 PT.
+    schedule.every(15).minutes.do(run_direct_followups)
+
     # Photo folder auto-sync — every 15 min, creates/links Drive folders for new sheet rows
     schedule.every(15).minutes.do(run_photo_sync)
 
@@ -1460,6 +1481,7 @@ if __name__ == "__main__":
     logger.info("  - 8 AM Pacific daily (DST-aware, 15:00 or 16:00 UTC): Full updater")
     logger.info("  - 15:00 UTC daily: check_upcoming_auctions notification digest")
     logger.info("  - Every 15 min: photo folder auto-sync for new sheet rows")
+    logger.info(f"  - Every 15 min: direct-offer follow-ups ({'ON' if os.getenv('GMAIL_OAUTH_JSON') else 'OFF — Gmail not connected'})")
     logger.info(f"  - Agent follow-up reminders: {'ENABLED daily 9 AM PT' if followups_on else 'OFF (AGENT_FOLLOWUP_ENABLED=false)'}")
     if builder_zones_on:
         import builder_zones as _bz

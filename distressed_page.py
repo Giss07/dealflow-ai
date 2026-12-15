@@ -190,6 +190,15 @@ def _listing_for(body):
         db.close()
 
 
+def _mark_direct(cards):
+    """card["direct"]: the owner's own email to the listing agent, if any."""
+    try:
+        import direct_offers
+        direct_offers.annotate(cards)
+    except Exception as e:
+        logger.warning(f"[distressed] direct-offer status not loaded: {e}")
+
+
 def _find_listing(row, zip_code, address):
     data = json.loads(row.result or "{}").get(zip_code) or {}
     for lst in data.get("listings", []):
@@ -251,6 +260,7 @@ def search_status(search_id):
         cards, errors = _cards(row)
         tracker_error = _mark_tracker(cards) if row.status != "running" else None
         apply_decisions(cards, _decisions(db))
+        _mark_direct(cards)
         return jsonify({
             "id": row.id, "status": row.status, "zips": row.zips.split(","),
             "zips_done": row.zips_done or 0, "error": row.error_message,
@@ -427,3 +437,5 @@ def search_csv(search_id):
 
 import analyze_page  # noqa: E402,F401  — registers /analyze on this blueprint (app.py stays as is)
 import followups_page  # noqa: E402,F401  — registers /followups (the agent follow-up log)
+import direct_page  # noqa: E402,F401  — Email Agent (direct offers) and /settings
+import wholesale_page  # noqa: E402,F401  — Wholesaler Deals (/wholesaler-deals)

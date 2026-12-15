@@ -122,6 +122,110 @@ function trackerButton(c, i) {
   return `<button type="button" class="tracker" onclick="openConfirm(${i})">Add to Tracker</button>`;
 }
 
+// ── Email Agent: the owner's own offer to the listing agent (never via Natalie) ──
+function emailButton(c, i) {
+  if (c.direct && ['draft', 'sent'].includes(c.direct.status)) return '';
+  if (c.tracker) return `<button type="button" disabled title="Already in Natalie's tracker — don't email the agent directly">Email Agent</button>`;
+  return `<button type="button" onclick="openEmail(${i})">Email Agent</button>`;
+}
+function directLine(c, i) {
+  if (!c.direct) return '';
+  const d = c.direct;
+  return `<div class="direct">✉ ${esc(d.label)}
+    ${d.draft_url ? `<a href="${esc(d.draft_url)}" target="_blank" rel="noopener">Open in Gmail</a>` : ''}
+    ${d.can_stop ? `<button type="button" onclick="stopFollowups(${i})">Stop follow-ups</button>` : ''}</div>`;
+}
+
+let emailIdx = null, emailData = null, bodyEdited = false;
+async function openEmail(i) {
+  emailIdx = i; emailData = null; bodyEdited = false;
+  const c = cards[i], v = view(c);
+  $('email-sub').textContent = c.address;
+  $('email-body').innerHTML = '<div class="note">Looking up the listing agent…</div>';
+  $('email-bg').classList.add('open');
+  try {
+    const q = new URLSearchParams({...trackerSource(), zip: c.zip, address: c.address, offer: Math.round(v.mao || 0)});
+    const r = await fetch('/api/direct/prepare?' + q);
+    if (r.status === 401) { location.href = '/login'; return; }
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'Could not prepare the email');
+    if (d.blocked) { $('email-body').innerHTML = `<div class="direct warn">⚠ ${esc(d.blocked)}</div>${closeBtn()}`; return; }
+    if (d.existing) { c.direct = d.existing; rerenderCard(i);
+      $('email-body').innerHTML = `<div class="direct">✉ ${esc(d.existing.label)}</div>${closeBtn()}`; return; }
+    emailData = d;
+    renderEmail();
+  } catch (e) { $('email-body').innerHTML = `<div class="err">${esc(e.message)}</div>${closeBtn()}`; }
+}
+const closeBtn = () => '<div class="acts"><button class="no" type="button" onclick="closeEmail()">Close</button></div>';
+function renderEmail() {
+  const d = emailData, a = d.agent;
+  const contact = [a.phone && `<a href="tel:${esc(a.phone)}">${esc(a.phone)}</a>`, a.email && esc(a.email)].filter(Boolean).join(' · ');
+  $('email-body').innerHTML = `
+    <div class="agentbox"><b>${esc(a.name || 'Listing agent unknown')}</b>${a.brokerage ? ` · ${esc(a.brokerage)}` : ''}
+      <div class="m">${contact || 'No phone or email on the listing'}${a.license ? ' · ' + esc(a.license) : ''}</div>
+      ${a.email ? '' : `<div class="m" style="color:#fdba74">No email on the listing — call ${a.phone ? esc(a.phone) : 'the agent'} and use “Copy offer”, or type an email below.</div>`}</div>
+    ${d.previous ? `<div class="note">Earlier: ${esc(d.previous.label)}</div>` : ''}
+    <label for="em-to">To</label><input id="em-to" class="small" type="email" value="${esc(a.email)}" placeholder="agent@example.com">
+    <label for="em-offer">Your offer</label><input id="em-offer" class="small" type="number" inputmode="numeric" step="1000" value="${Math.round(d.offer || 0)}" onchange="emailOfferChanged()">
+    <label for="em-subject">Subject</label><input id="em-subject" class="small" type="text" value="${esc(d.subject)}">
+    <label for="em-text">Message</label><textarea id="em-text" oninput="bodyEdited = true">${esc(d.body)}</textarea>
+    <label class="check"><input id="em-pof" type="checkbox" ${d.has_pof ? 'checked' : 'disabled'} onchange="emailOfferChanged()">
+      Attach proof of funds ${d.has_pof ? '' : '— <a href="/settings" target="_blank">upload it in Settings</a>'}</label>
+    ${d.gmail_connected ? '' : '<div class="err">Gmail isn’t connected yet — the draft can’t be created.</div>'}
+    <div class="note">From your Gmail. This creates a <b>draft</b> — open it in Gmail, review, and press Send yourself.
+      After you send it, polite follow-ups go out in the same thread on day 2, 5 and 10 (Mon–Fri, 9–5 Pacific) until the agent replies, the listing goes pending/sold, or you stop them.</div>
+    <div class="err" id="em-err"></div>
+    <div class="acts">
+      <button class="no" type="button" onclick="closeEmail()">Cancel</button>
+      <button class="no" type="button" onclick="copyOffer(this)">Copy offer</button>
+      <button class="ok" type="button" id="em-ok" onclick="createDraft()" ${d.gmail_connected ? '' : 'disabled'}>Create Gmail draft</button>
+    </div>`;
+}
+async function emailOfferChanged() {
+  if (bodyEdited) return;                       // keep the owner's own wording
+  const q = new URLSearchParams({address: emailData.address, offer: $('em-offer').value, agent: emailData.agent.name || '',
+                                 pof: $('em-pof').checked ? '1' : '0'});
+  try { const r = await fetch('/api/direct/body?' + q); const d = await r.json(); if (r.ok) $('em-text').value = d.body; } catch (e) {}
+}
+async function copyOffer(btn) {
+  const text = $('em-text').value;
+  try { await navigator.clipboard.writeText(text); }
+  catch (e) { $('em-text').select(); document.execCommand('copy'); }
+  btn.textContent = 'Copied ✓'; setTimeout(() => { btn.textContent = 'Copy offer'; }, 1500);
+}
+async function createDraft() {
+  const c = cards[emailIdx];
+  $('em-ok').disabled = true; $('em-err').textContent = '';
+  try {
+    const r = await fetch('/api/direct/draft', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({...trackerSource(), zip: c.zip, address: c.address, to: $('em-to').value.trim(),
+                            subject: $('em-subject').value, body: $('em-text').value, offer: Number($('em-offer').value),
+                            attach_pof: $('em-pof').checked, agent: emailData.agent})
+    });
+    if (r.status === 401) { location.href = '/login'; return; }
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'Could not create the draft');
+    c.direct = d.direct; rerenderCard(emailIdx);
+    $('email-body').innerHTML = `<div class="okmsg">Draft created in your Gmail.</div>
+      <div class="note">Open it, check it, and press Send. The card updates once it's sent.</div>
+      <div class="acts"><button class="no" type="button" onclick="closeEmail()">Close</button>
+      <a class="ok" style="flex:1;text-align:center;padding:12px;border-radius:10px;background:var(--blue);color:#fff;text-decoration:none;font-weight:600"
+         href="${esc(d.draft_url)}" target="_blank" rel="noopener">Open draft in Gmail</a></div>`;
+  } catch (e) { $('em-err').textContent = e.message; $('em-ok').disabled = false; }
+}
+async function stopFollowups(i) {
+  const c = cards[i];
+  if (!c.direct || !confirm('Stop the follow-up emails for ' + c.street + '?')) return;
+  try {
+    const r = await fetch(`/api/direct/${c.direct.id}/stop`, {method: 'POST'});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'Could not stop');
+    c.direct = d.direct; rerenderCard(i);
+  } catch (e) { alert(e.message); }
+}
+function closeEmail() { $('email-bg').classList.remove('open'); emailIdx = null; }
+
 // Zillow's homeStatus for a property that isn't for sale, in words.
 function offMarketLabel(s) {
   return ({RECENTLY_SOLD: 'Recently sold', SOLD: 'Sold', OFF_MARKET: 'Off-market', PENDING: 'Pending',
@@ -181,10 +285,12 @@ function cardHtml(c, i) {
                        : `<div class="stat"><span class="lbl">On market</span><b>${c.days_on_market ?? '—'} d</b></div>`}
       </div>
       ${v.arvExplain ? `<div class="arvcalc">${v.pickEdited ? '<span class="pill edited">comps edited</span><button class="reset" onclick="resetPick(' + i + ')">reset</button> ' : ''}ARV: ${esc(v.arvExplain)}${v.arvEdited ? ` · <b>you set ${money(v.arv)}</b>` : ''}</div>` : ''}
+      ${directLine(c, i)}
       <div class="buttons">
         ${c.zillow_url ? `<a href="${esc(c.zillow_url)}" target="_blank" rel="noopener">View on Zillow</a>` : ''}
         <button type="button" onclick="openComps(${i})" ${c.comps.length || (c.excluded_comps || []).length ? '' : 'disabled'}>See comps (${c.comps.length})</button>
         ${v.mao != null ? trackerButton(c, i) : ''}
+        ${v.mao != null ? emailButton(c, i) : ''}
       </div>
     </article>`;
 }
@@ -294,5 +400,5 @@ async function confirmAdd() {
     $('confirm-ok').disabled = false;
   }
 }
-document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeComps(); closeConfirm(); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeComps(); closeConfirm(); closeEmail(); } });
 </script>

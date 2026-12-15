@@ -11,7 +11,7 @@
   .wrap { max-width: 1200px; margin: 0 auto; }
   header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
   header h1 { font-size: 22px; }
-  .nav { display: flex; gap: 6px; margin-bottom: 14px; }
+  .nav { display: flex; gap: 6px; margin-bottom: 14px; flex-wrap: wrap; }
   .nav a { font-size: 14px; font-weight: 600; padding: 8px 14px; border-radius: 999px; text-decoration: none;
            border: 1px solid var(--line); color: var(--muted); }
   .nav a.on { background: var(--blue); border-color: var(--blue); color: #fff; }
@@ -102,6 +102,19 @@
   .confirm .ok { background: var(--blue); color: #fff; }
   .confirm .no { background: var(--gray-bg); color: var(--text); }
   .confirm .err { color: #fca5a5; font-size: 13px; margin-top: 10px; }
+  .direct { font-size: 13px; color: #bfdbfe; background: #172554; border: 1px solid #1e3a8a; border-radius: 10px;
+            padding: 8px 10px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .direct.warn { color: #fdba74; background: #431407; border-color: #7c2d12; }
+  .direct a, .direct button { color: #93c5fd; font-size: 13px; background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
+  .confirm textarea { width: 100%; min-height: 260px; font: 14px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+                      padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+  .confirm input.small { font-size: 16px; font-weight: 500; }
+  .agentbox { font-size: 14px; background: var(--bg); border-radius: 10px; padding: 10px 12px; line-height: 1.5; }
+  .agentbox .m { color: var(--muted); font-size: 13px; }
+  .confirm .check { display: flex; gap: 8px; align-items: center; margin-top: 12px; font-size: 14px; color: var(--text); }
+  .confirm .check input { width: 20px; height: 20px; padding: 0; flex: 0 0 auto; accent-color: var(--blue); }
+  .confirm .note { color: var(--muted); font-size: 12px; margin-top: 10px; }
+  .confirm .okmsg { color: #86efac; font-size: 14px; margin-top: 10px; }
   .buttons { display: flex; gap: 8px; flex-wrap: wrap; margin-top: auto; }
   .buttons a, .buttons button { flex: 1 1 0; min-width: 96px; text-align: center; font-size: 14px; font-weight: 600;
             padding: 11px 8px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg);

@@ -22,3 +22,11 @@
     <button class="close" onclick="closeComps()">Close</button>
   </div>
 </div>
+
+<div class="sheet-bg" id="email-bg" onclick="if (event.target === this) closeEmail()">
+  <div class="sheet confirm" role="dialog" aria-modal="true" aria-labelledby="email-title">
+    <h2 id="email-title">Email Agent</h2>
+    <div class="sub" id="email-sub"></div>
+    <div id="email-body"></div>
+  </div>
+</div>

@@ -20,7 +20,7 @@ from flask import jsonify, render_template, request
 
 import distressed_report as report
 from database import AddressAnalysis, get_session
-from distressed_page import (_decisions, _mark_tracker, _money_or_none, apply_decisions, bp)
+from distressed_page import (_decisions, _mark_direct, _mark_tracker, _money_or_none, apply_decisions, bp)
 
 logger = logging.getLogger(__name__)
 
@@ -119,6 +119,7 @@ def analysis_status(analysis_id):
             card = analysis_card(row)
             out["tracker_error"] = _mark_tracker([card])
             apply_decisions([card], _decisions(db))
+            _mark_direct([card])
             out["card"] = card
         return jsonify(out)
     finally:
