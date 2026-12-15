@@ -1,9 +1,12 @@
 """
 Wholesaler Deals: deals other wholesalers send the owner.
 
-Saving a deal runs Analyze Address on it (same comps, ARV rule, rehab tiers and
-max offer as everywhere else) and compares the result with the wholesaler's
-numbers:
+Saving a deal runs Analyze Address on it ("Auto") — or not, when the owner
+enters her own numbers ("Manual"). Either way she can set her own ARV, rehab
+and wholesale fee on the card (fee $0 by default: a wholesaler's asking price
+already includes their fee), add up to 5 comps of her own, and keep photos and
+notes. The max offer is the flip calculator's (10% of ARV profit, same costs
+as Distressed Deals) on whichever numbers apply, compared with the asking:
     GOOD DEAL   asking ≤ my max offer
     NEGOTIATE   asking up to 10% over my max offer
     PASS        asking more than 10% over
@@ -30,11 +33,15 @@ SOURCES = ["Facebook group", "SubTo student", "Text", "Email", "Other"]
 NEGOTIATE_MAX = 0.10                       # asking up to 10% over my max offer
 SHEET_TITLE = "Wholesaler Deals"
 
-DEAL_HEADER = ["Deal #", "Date Received", "Wholesaler", "Company", "Phone", "Email", "Source", "Address",
-               "Asking Price", "Their ARV", "Their Rehab", "Deadline", "Photos", "Notes",
-               "My ARV", "ARV Difference", "My Rehab", "My Max Offer", "Gap $", "Gap %", "Tag", "Status",
-               "Comp 1", "Comp 1 Sold", "Comp 2", "Comp 2 Sold", "Comp 3", "Comp 3 Sold",
-               "ARV Calculation", "Zillow"]
+MAX_COMPS = 5
+DEFAULT_FEE = 0.0                          # their asking price already includes their fee
+COMP_FIELDS = ("Address", "Sold", "Sold Date", "Sqft")
+DEAL_HEADER = (["Deal #", "Date Received", "Wholesaler", "Company", "Phone", "Email", "Source", "Address",
+                "Asking Price", "Their ARV", "Their Rehab", "Deadline", "Photos", "Notes",
+                "Numbers", "My ARV", "ARV Difference", "My Rehab", "Wholesale Fee", "My Max Offer",
+                "Gap $", "Gap %", "Tag", "Status", "Comps From", "Avg Comp Sold"]
+               + [f"Comp {n} {f}".replace(" Address", "") for n in range(1, MAX_COMPS + 1) for f in COMP_FIELDS]
+               + ["ARV Calculation", "Zillow"])
 WHOLESALER_HEADER = ["Name", "Company", "Phone", "Email", "Deals Sent", "Good Deals", "Last Deal", "Came From"]
 TABS = [("Deals", DEAL_HEADER), ("Wholesalers", WHOLESALER_HEADER)]
 
@@ -53,17 +60,134 @@ def tag_for(asking, mao):
     return "PASS"
 
 
+def work_of(deal):
+    try:
+        return json.loads(deal.work or "{}") or {}
+    except ValueError:
+        return {}
+
+
+def effective(deal):
+    """The numbers that count: the owner's own where she set them, else the
+    analysis's (Auto mode). Max offer = the flip calculator on them, with her
+    wholesale fee (default $0)."""
+    from flip_calculator import max_allowable_offer
+    w = work_of(deal)
+    mode = w.get("mode", "auto")
+    auto = mode == "auto"
+    arv = w["arv"] if w.get("arv") is not None else (deal.my_arv if auto else None)
+    rehab = w["rehab"] if w.get("rehab") is not None else (deal.my_rehab if auto else None)
+    fee = w["fee"] if w.get("fee") is not None else DEFAULT_FEE
+    manual = not auto or w.get("arv") is not None or w.get("rehab") is not None
+    mao = None
+    if arv and rehab is not None and (manual or deal.my_mao is not None):   # Auto keeps the analysis's "can't price"
+        mao, _ = max_allowable_offer(arv, rehab, wholesale_fee=fee)
+    analysed = deal.result is not None
+    if mao is not None:
+        tag = tag_for(deal.asking, mao)
+    elif auto and analysed and not manual:
+        tag = "CAN'T PRICE"
+    else:
+        tag = None                         # waiting: analysis running, or her numbers not entered yet
+    comps = w.get("comps") or []
+    sold = [c["sold_price"] for c in comps if c.get("sold_price")]
+    return {"mode": mode, "numbers": "Manual" if manual else "Auto", "arv": arv, "rehab": rehab, "fee": fee,
+            "mao": mao, "tag": tag, "comps": comps, "avg_comp_sold": (sum(sold) / len(sold)) if sold else None,
+            "arv_set": w.get("arv") is not None, "rehab_set": w.get("rehab") is not None,
+            "fee_set": w.get("fee") is not None}
+
+
 def compare(deal):
-    """The page's comparison for a deal (None values when the analysis isn't done)."""
-    gap = (deal.asking - deal.my_mao) if (deal.asking is not None and deal.my_mao) else None
+    """The page's comparison for a deal: effective numbers vs theirs."""
+    e = effective(deal)
+    gap = (deal.asking - e["mao"]) if (deal.asking is not None and e["mao"]) else None
     return {
-        "my_arv": deal.my_arv, "their_arv": deal.their_arv,
-        "arv_diff": (deal.their_arv - deal.my_arv) if (deal.their_arv and deal.my_arv) else None,
-        "my_rehab": deal.my_rehab, "their_rehab": deal.their_rehab,
-        "my_mao": deal.my_mao, "asking": deal.asking,
-        "gap": gap, "gap_pct": (gap / deal.my_mao) if gap is not None else None,
-        "tag": deal.tag,
+        "my_arv": e["arv"], "their_arv": deal.their_arv,
+        "arv_diff": (deal.their_arv - e["arv"]) if (deal.their_arv and e["arv"]) else None,
+        "my_rehab": e["rehab"], "their_rehab": deal.their_rehab, "fee": e["fee"],
+        "my_mao": e["mao"], "asking": deal.asking,
+        "gap": gap, "gap_pct": (gap / e["mao"]) if gap is not None else None,
+        "tag": e["tag"], "mode": e["mode"], "numbers": e["numbers"],
+        "auto_arv": deal.my_arv, "auto_rehab": deal.my_rehab,
+        "arv_set": e["arv_set"], "rehab_set": e["rehab_set"], "fee_set": e["fee_set"],
+        "my_comps": e["comps"], "avg_comp_sold": e["avg_comp_sold"],
+        "auto_priced": deal.my_mao is not None, "analysis_done": deal.result is not None,
     }
+
+
+def _money_in(v, name, upper):
+    if v in (None, ""):
+        return None
+    try:
+        n = float(str(v).replace("$", "").replace(",", ""))
+    except ValueError:
+        raise ValueError(f"{name} must be a number")
+    if not 0 <= n <= upper:
+        raise ValueError(f"{name} must be between $0 and ${upper:,}")
+    return round(n)
+
+
+def _url_in(v, name):
+    v = " ".join(str(v or "").split())[:1000]
+    if v and not re.match(r"https?://", v):
+        raise ValueError(f"{name} should start with http")
+    return v
+
+
+def clean_comps(comps):
+    if not isinstance(comps, list):
+        raise ValueError("Comps must be a list")
+    if len(comps) > MAX_COMPS:
+        raise ValueError(f"Up to {MAX_COMPS} comps")
+    out = []
+    for c in comps:
+        c = c if isinstance(c, dict) else {}
+        address = " ".join(str(c.get("address") or "").split())[:300]
+        if len(address) < 5:
+            raise ValueError("Each comp needs an address")
+        price = _money_in(c.get("sold_price"), "Sold price", 50_000_000)
+        if not price:
+            raise ValueError(f"Enter the sold price for {address}")
+        sqft = _money_in(c.get("sqft"), "Sqft", 100_000)
+        out.append({"address": address, "sold_price": price, "sold_date": str(c.get("sold_date") or "")[:20],
+                    "sqft": sqft, "url": _url_in(c.get("url"), "The comp link")})
+    return out
+
+
+def update_work(deal_id, changes):
+    """Apply the owner's edits (any of arv, rehab, fee, comps, photos_url, notes;
+    arv / rehab / fee None = back to the analysis / $0), re-tag, update the sheet.
+    Raises ValueError on bad input. → the deal."""
+    from database import WholesalerDeal, get_session
+    db = get_session()
+    try:
+        deal = db.get(WholesalerDeal, deal_id)
+        if not deal:
+            return None
+        w = work_of(deal)
+        if "arv" in changes:
+            w["arv"] = _money_in(changes["arv"], "ARV", 50_000_000)
+        if "rehab" in changes:
+            w["rehab"] = _money_in(changes["rehab"], "Rehab", 5_000_000)
+        if "fee" in changes:
+            w["fee"] = _money_in(changes["fee"], "Wholesale fee", 1_000_000)
+        if "comps" in changes:
+            w["comps"] = clean_comps(changes["comps"])
+        if "photos_url" in changes:
+            deal.photos_url = _url_in(changes["photos_url"], "The photos link")
+        if "notes" in changes:
+            deal.notes = str(changes["notes"] or "")[:4000]
+        w.setdefault("mode", "auto")
+        deal.work = json.dumps(w)
+        deal.tag = effective(deal)["tag"]
+        deal.updated_at = datetime.utcnow()
+        db.commit()
+        db.refresh(deal)
+        db.expunge(deal)
+    finally:
+        db.close()
+    sync_sheet(deal_id)
+    return deal
 
 
 def finish(deal_id):
@@ -81,15 +205,15 @@ def finish(deal_id):
             by = {c["address"]: c for c in card["comps"] + card.get("excluded_comps", [])}
             comps = [by[x] for x in card.get("tracker_comps") or [] if x in by]
             deal.my_arv, deal.my_rehab, deal.my_mao = card.get("arv"), card.get("rehab"), card.get("mao")
-            deal.tag = tag_for(deal.asking, deal.my_mao)
             deal.result = json.dumps({
                 "address": card["address"], "zillow_url": card.get("zillow_url"),
                 "arv_explain": card.get("arv_explain"), "off_market": card.get("off_market"),
                 "list_price": card.get("list_price"), "unpriced_reason": card.get("unpriced_reason"),
-                "comps": [{"address": c["address"], "sold_price": c.get("sold_price"), "url": c.get("url")} for c in comps]})
+                "comps": [{"address": c["address"], "sold_price": c.get("sold_price"), "sold_date": c.get("sold_date"),
+                           "sqft": c.get("sqft"), "url": c.get("url")} for c in comps]})
         else:
-            deal.tag = None
             deal.result = json.dumps({"error": a.error_message or "analysis failed"})
+        deal.tag = effective(deal)["tag"]
         deal.updated_at = datetime.utcnow()
         db.commit()
         db.refresh(deal)
@@ -178,19 +302,20 @@ def _link(url, text):
 def deal_row(deal, w):
     c = compare(deal)
     r = json.loads(deal.result or "{}")
-    comps = (r.get("comps") or []) + [{}] * 3
+    mine = c["my_comps"]
+    comps = mine or (r.get("comps") or [])
+    rnd = lambda v: round(v) if isinstance(v, (int, float)) else ""
     row = [deal.id, deal.received_date or "", w.name or "", w.company or "", w.phone or "", w.email or "",
            deal.source or "", _link(r.get("zillow_url"), deal.address), deal.asking or "", deal.their_arv or "",
            deal.their_rehab or "", deal.deadline or "", _link(deal.photos_url, "Photos") if deal.photos_url else "",
            deal.notes or "",
-           round(c["my_arv"]) if c["my_arv"] else "", round(c["arv_diff"]) if c["arv_diff"] is not None else "",
-           round(c["my_rehab"]) if c["my_rehab"] else "", round(c["my_mao"]) if c["my_mao"] else "",
-           round(c["gap"]) if c["gap"] is not None else "",
-           f"{c['gap_pct'] * 100:.1f}%" if c["gap_pct"] is not None else "",
-           deal.tag or ("Analyzing…" if not deal.result else ""), deal.status or ""]
-    for comp in comps[:3]:
+           c["numbers"], rnd(c["my_arv"]), rnd(c["arv_diff"]), rnd(c["my_rehab"]), rnd(c["fee"]), rnd(c["my_mao"]),
+           rnd(c["gap"]), f"{c['gap_pct'] * 100:.1f}%" if c["gap_pct"] is not None else "",
+           c["tag"] or ("Analyzing…" if (c["mode"] == "auto" and not deal.result) else ""), deal.status or "",
+           ("Manual" if mine else "Auto") if comps else "", rnd(c["avg_comp_sold"])]
+    for comp in (comps + [{}] * MAX_COMPS)[:MAX_COMPS]:
         row += [_link(comp.get("url"), (comp.get("address") or "").split(",")[0]) if comp else "",
-                round(comp["sold_price"]) if comp.get("sold_price") else ""]
+                rnd(comp.get("sold_price")), comp.get("sold_date") or "", rnd(comp.get("sqft"))]
     row += [r.get("arv_explain") or r.get("unpriced_reason") or r.get("error") or "",
             _link(r.get("zillow_url"), "Zillow") if r.get("zillow_url") else ""]
     return row
@@ -218,6 +343,8 @@ def sync_sheet(deal_id):
         at = next((i + 1 for i, v in enumerate(ids) if i > 0 and str(v).strip() == str(deal_id)), None)
         if at is None:
             at = max([i + 1 for i, v in enumerate(ids) if str(v).strip()] or [1]) + 1
+        _check(s.put(f"{base}/values/Deals!A1", params={"valueInputOption": "RAW"},
+                     json={"values": [DEAL_HEADER]}))                # keeps the header in step with the columns
         _check(s.put(f"{base}/values/Deals!A{at}", params={"valueInputOption": "USER_ENTERED"}, json={"values": [row]}))
         people = [[x["name"] or "", x["company"] or "", x["phone"] or "", x["email"] or "", x["deals"], x["good"], x["last"],
                    x["sources"]] for x in stats]
@@ -231,3 +358,17 @@ def sync_sheet(deal_id):
     except Exception as e:
         logger.error(f"[wholesale] sheet update for deal {deal_id} failed: {e}")
         return False
+
+
+def resync_all():
+    """Rewrite every deal's row (after the columns change). → number of rows."""
+    from database import WholesalerDeal, get_session
+    db = get_session()
+    try:
+        ids = [d.id for d in db.query(WholesalerDeal).order_by(WholesalerDeal.id).all()]
+    finally:
+        db.close()
+    if sheet_id():
+        s, base = _session()
+        _check(s.post(f"{base}/values/Deals!A2:BZ:clear", json={}))
+    return sum(1 for i in ids if sync_sheet(i))

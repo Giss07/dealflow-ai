@@ -142,8 +142,12 @@ def test_page_and_flow():
     r, d = save()
     check("saved; analysis ran", r.status_code == 200 and d["analysis"] == "completed", d and d.get("analysis"))
     check("my ARV vs theirs", d["my_arv"] == 648000 and d["their_arv"] == 700000 and d["arv_diff"] == 52000, d)
-    check("my max offer vs asking: $11,400 under (2.5%) → GOOD DEAL",
-          d["my_mao"] == 461400 and d["gap"] == -11400 and abs(d["gap_pct"] + 11400 / 461400) < 1e-9 and d["tag"] == "GOOD DEAL", d)
+    from flip_calculator import max_allowable_offer
+    mao0, _ = max_allowable_offer(648000, 54000, wholesale_fee=0)
+    check("my max offer uses a $0 wholesale fee here (their asking includes their fee)",
+          d["my_mao"] == mao0 == 475700 and d["fee"] == 0 and d["numbers"] == "Auto", d["my_mao"])
+    check("vs asking: $25,700 under → GOOD DEAL",
+          d["gap"] == -25700 and abs(d["gap_pct"] + 25700 / 475700) < 1e-9 and d["tag"] == "GOOD DEAL", d)
     check("status starts at New", d["status"] == "New")
     check("comps kept, anchor first", [c["address"].split(",")[0] for c in d["comps"]] ==
           ["1648 N Althea Ave", "19449 Lurelane St", "1730 N Vista Ave"], d["comps"])
@@ -152,11 +156,13 @@ def test_page_and_flow():
     h = {k: i for i, k in enumerate(wd.DEAL_HEADER)}
     check("sheet: one row, Deal # first", row and row[0] == d["id"] and len(SHEET.deals) == 2, row)
     check("sheet: their numbers and mine, gap and tag", row[h["Asking Price"]] == 450000 and row[h["My ARV"]] == 648000
-          and row[h["ARV Difference"]] == 52000 and row[h["My Max Offer"]] == 461400 and row[h["Gap $"]] == -11400
-          and row[h["Gap %"]] == "-2.5%" and row[h["Tag"]] == "GOOD DEAL", row)
+          and row[h["ARV Difference"]] == 52000 and row[h["My Max Offer"]] == 475700 and row[h["Gap $"]] == -25700
+          and row[h["Gap %"]] == "-5.4%" and row[h["Tag"]] == "GOOD DEAL" and row[h["Numbers"]] == "Auto"
+          and row[h["Wholesale Fee"]] == 0, row)
     check("sheet: comps in their own columns, linked, with sold prices",
           row[h["Comp 1"]] == '=HYPERLINK("https://z/0", "1648 N Althea Ave")' and row[h["Comp 1 Sold"]] == 645000
-          and row[h["Comp 3"]].endswith('"1730 N Vista Ave")') and row[h["Comp 3 Sold"]] == 648000, row[h["Comp 1"]:h["Comp 3 Sold"] + 1])
+          and row[h["Comp 3"]].endswith('"1730 N Vista Ave")') and row[h["Comp 3 Sold"]] == 648000
+          and row[h["Comps From"]] == "Auto", row[h["Comp 1"]:h["Comp 3 Sold"] + 1])
     check("sheet: wholesaler details, photos link", row[h["Wholesaler"]] == "Tony Flips" and row[h["Source"]] == "Facebook group"
           and row[h["Photos"]].startswith('=HYPERLINK("https://photos.example'), row[:8])
 
@@ -168,12 +174,12 @@ def test_page_and_flow():
     LOOKUP["9 Pricey Rd, Rialto, CA 92376"] = listing("9 Pricey Rd, Rialto, CA 92376")
     _, d2 = save(address="9 Pricey Rd, Rialto, CA 92376", asking=540000, name="tony flips", email="", phone="909.555.0101",
                  source="SubTo student")
-    check("over 10% → PASS", d2["tag"] == "PASS" and round(d2["gap_pct"] * 100, 1) == 17.0, d2["gap_pct"])
+    check("over 10% → PASS", d2["tag"] == "PASS" and round(d2["gap_pct"] * 100, 1) == 13.5, d2["gap_pct"])
     LOOKUP["7 Close St, Rialto, CA 92376"] = listing("7 Close St, Rialto, CA 92376")
     _, d3 = save(address="7 Close St, Rialto, CA 92376", asking=490000, name="Dana Deals", company="", phone="", email="dana@deals.com")
     check("up to 10% over → NEGOTIATE", d3["tag"] == "NEGOTIATE")
     _, d4 = save(address="1 Nowhere Rd, Nowhere, CA 90000", name="Dana Deals", email="DANA@deals.com")
-    check("address not found → shown as failed, no tag", d4["error"] and d4["tag"] is None, d4)
+    check("address not found → failed, CAN'T PRICE, numbers can be typed in", d4["error"] and d4["tag"] == "CAN'T PRICE", d4)
 
     people = client.get("/api/wholesale/deals").get_json()["wholesalers"]
     tony = next(p for p in people if p["name"] == "Tony Flips")
@@ -194,9 +200,71 @@ def test_page_and_flow():
     check("the agent's offer tracker was never read or written", TRACKER_CALLS == [], TRACKER_CALLS)
 
 
+def test_my_own_numbers():
+    print("\n=== Working a deal myself ===")
+    from flip_calculator import max_allowable_offer
+    h = {k: i for i, k in enumerate(wd.DEAL_HEADER)}
+    LOOKUP["3018 Goldsmith St, Santa Monica, CA 90405"] = listing("3018 Goldsmith St, Santa Monica, CA 90405", mao=None, arv=None, rehab=30210)
+    _, d = save(address="3018 Goldsmith St, Santa Monica, CA 90405", asking=1050000, their_arv=None, their_rehab=None,
+                name="Veronica", company="", phone="", email="", source="SubTo student")
+    check("analysis can't price it → CAN'T PRICE, Auto", d["tag"] == "CAN'T PRICE" and d["numbers"] == "Auto", (d["tag"], d["numbers"]))
+    r = client.post(f"/api/wholesale/deals/{d['id']}/work", json={"arv": 1400000, "rehab": 150000})
+    e = r.get_json()
+    mao, _ = max_allowable_offer(1400000, 150000, wholesale_fee=0)
+    check("my ARV $1.4M + rehab $150k → max offer from the flip calculator, fee $0",
+          r.status_code == 200 and e["my_mao"] == mao and e["my_arv"] == 1400000 and e["my_rehab"] == 150000, e["my_mao"])
+    want = wd.tag_for(1050000, mao)
+    check(f"…tag and gap vs the $1,050,000 asking ({want})", e["tag"] == want and e["gap"] == 1050000 - mao, (e["tag"], e["gap"]))
+    check("…marked Manual", e["numbers"] == "Manual")
+    r = client.post(f"/api/wholesale/deals/{d['id']}/work", json={"fee": 15000})
+    mao15, _ = max_allowable_offer(1400000, 150000, wholesale_fee=15000)
+    check("fee $15,000 → max offer recalculated", r.get_json()["my_mao"] == mao15 and r.get_json()["fee"] == 15000)
+    comps = [{"address": "2900 Pearl St, Santa Monica, CA 90405", "sold_price": "1,380,000", "sold_date": "2026-10-02",
+              "sqft": 1500, "url": "https://www.redfin.com/x"},
+             {"address": "3100 Kansas Ave, Santa Monica, CA 90404", "sold_price": 1420000, "sold_date": "2026-09-15",
+              "sqft": "1,620", "url": "https://www.zillow.com/y"}]
+    r = client.post(f"/api/wholesale/deals/{d['id']}/work", json={"comps": comps, "photos_url": "https://photos.example/gold",
+                                                                    "notes": "Called Veronica — seller flexible on close."})
+    e = r.get_json()
+    check("comps saved (price / sqft cleaned), average sold under my ARV",
+          [c["sold_price"] for c in e["my_comps"]] == [1380000, 1420000] and e["my_comps"][1]["sqft"] == 1620
+          and e["avg_comp_sold"] == 1400000, e["my_comps"])
+    check("photos link and notes saved", e["photos_url"] == "https://photos.example/gold" and e["notes"].startswith("Called Veronica"))
+    check("6 comps → 400", client.post(f"/api/wholesale/deals/{d['id']}/work", json={"comps": comps * 3}).status_code == 400)
+    check("comp without a price → 400", client.post(f"/api/wholesale/deals/{d['id']}/work",
+                                                    json={"comps": [{"address": "1 A St, X"}]}).status_code == 400)
+    check("bad photos link → 400", client.post(f"/api/wholesale/deals/{d['id']}/work", json={"photos_url": "photos"}).status_code == 400)
+    again = next(x for x in client.get("/api/wholesale/deals").get_json()["deals"] if x["id"] == d["id"])
+    check("kept on refresh", again["my_arv"] == 1400000 and again["fee"] == 15000 and len(again["my_comps"]) == 2
+          and again["notes"].startswith("Called Veronica"))
+    row = next(r for r in SHEET.deals.values() if r[0] == d["id"])
+    check("sheet row: Manual, my ARV / rehab / fee / max offer, tag, avg comp",
+          row[h["Numbers"]] == "Manual" and row[h["My ARV"]] == 1400000 and row[h["My Rehab"]] == 150000
+          and row[h["Wholesale Fee"]] == 15000 and row[h["My Max Offer"]] == mao15 and row[h["Avg Comp Sold"]] == 1400000, row)
+    check("sheet row: my comps in their own columns (address linked, sold, date, sqft), photos, notes",
+          row[h["Comps From"]] == "Manual" and row[h["Comp 1"]] == '=HYPERLINK("https://www.redfin.com/x", "2900 Pearl St")'
+          and row[h["Comp 1 Sold"]] == 1380000 and row[h["Comp 1 Sold Date"]] == "2026-10-02" and row[h["Comp 2 Sqft"]] == 1620
+          and row[h["Comp 3"]] == "" and row[h["Photos"]].startswith('=HYPERLINK("https://photos.example/gold"')
+          and row[h["Notes"]].startswith("Called Veronica"), row[h["Comps From"]:h["Comp 3"] + 1])
+    client.post(f"/api/wholesale/deals/{d['id']}/work", json={"arv": None, "rehab": None, "fee": None})
+    back = next(x for x in client.get("/api/wholesale/deals").get_json()["deals"] if x["id"] == d["id"])
+    check("clearing my numbers → back to the analysis (CAN'T PRICE, Auto, fee $0)",
+          back["tag"] == "CAN'T PRICE" and back["numbers"] == "Auto" and back["fee"] == 0, (back["tag"], back["numbers"]))
+
+    r = client.post("/api/wholesale/deals", json={"name": "Manny", "address": "77 Manual Way, Fresno, CA 93702",
+                                                 "asking": 200000, "mode": "manual"})
+    mid = r.get_json()["id"]
+    m = next(x for x in client.get("/api/wholesale/deals").get_json()["deals"] if x["id"] == mid)
+    check("'I'll enter my own numbers': no analysis, Manual, no tag until numbers",
+          r.get_json()["analysis_id"] is None and m["numbers"] == "Manual" and m["tag"] is None and m["analysis"] is None, m)
+    e = client.post(f"/api/wholesale/deals/{mid}/work", json={"arv": 300000, "rehab": 40000}).get_json()
+    check("…then my numbers give a max offer and a tag", e["my_mao"] and e["tag"] in ("GOOD DEAL", "NEGOTIATE", "PASS"), e["tag"])
+
+
 if __name__ == "__main__":
     test_tags()
     test_page_and_flow()
+    test_my_own_numbers()
     print(f"\n=== {'ALL PASS' if not FAILS else str(len(FAILS)) + ' FAILED: ' + ', '.join(FAILS)} ===")
     sys.stdout.flush()
     os._exit(1 if FAILS else 0)

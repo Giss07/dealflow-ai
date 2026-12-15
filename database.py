@@ -432,6 +432,10 @@ class WholesalerDeal(Base):
     my_mao = Column(Float)
     tag = Column(String(20))
     result = Column(Text)                              # JSON: comps, ARV calculation, Zillow link
+    # The owner's own work on the card (JSON): {"mode": "auto" | "manual", "arv", "rehab",
+    # "fee", "comps": [{address, sold_price, sold_date, sqft, url}]} — arv / rehab / fee
+    # None = use the analysis (fee: $0). Added 2026-12-15; _add_missing_columns adds it.
+    work = Column(Text)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow)
 
@@ -666,8 +670,27 @@ def init_db():
         return
     engine = get_engine()
     Base.metadata.create_all(engine)
+    _add_missing_columns(engine)
     _DB_INITIALIZED = True
     logger.info("Database initialized")
+
+
+# Columns added to existing tables after they were first created (create_all
+# only creates missing tables). (table, column, SQL type)
+ADDED_COLUMNS = [("wholesaler_deals", "work", "TEXT")]
+
+
+def _add_missing_columns(engine):
+    from sqlalchemy import inspect, text
+    insp = inspect(engine)
+    for table, column, sql_type in ADDED_COLUMNS:
+        if not insp.has_table(table):
+            continue
+        if column in {c["name"] for c in insp.get_columns(table)}:
+            continue
+        with engine.begin() as conn:
+            conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {sql_type}"))
+        logger.info(f"Added column {table}.{column}")
 
 
 def _ensure_processed_emails_table():

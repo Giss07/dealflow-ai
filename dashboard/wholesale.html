@@ -47,6 +47,29 @@
   th { color: var(--muted); font-size: 12px; font-weight: 600; border-top: 0; }
   td.n { font-variant-numeric: tabular-nums; text-align: right; } th.n { text-align: right; }
   .spin { color: var(--muted); font-size: 13px; }
+  .modes { display: flex; gap: 18px; flex-wrap: wrap; }
+  .form label.mode { display: flex; gap: 8px; align-items: center; font-size: 15px; color: var(--text); margin: 0; }
+  .form label.mode input { width: 18px; height: 18px; accent-color: var(--blue); }
+  .form label.mode span { color: var(--muted); font-size: 13px; }
+  .pill.auto { background: #1e3a8a; color: #bfdbfe; } .pill.manual { background: #713f12; color: var(--yellow); }
+  .vs input.num { width: 100%; max-width: 150px; font: 700 15px/1.2 inherit; padding: 5px 8px; border-radius: 8px;
+                  border: 1px solid var(--line); background: var(--bg); color: var(--text); font-variant-numeric: tabular-nums; }
+  .vs input.num.set { border-color: #854d0e; }
+  .vs .hint { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
+  .mycomps { font-size: 13px; }
+  .mycomps .c { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
+  .mycomps .c .m { color: var(--muted); font-size: 12px; }
+  .mycomps button.x { background: none; border: 0; color: #fca5a5; cursor: pointer; font-size: 15px; padding: 0 4px; }
+  .addcomp { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
+  .addcomp input { font-size: 14px; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); min-width: 0; }
+  .addcomp .full { grid-column: 1 / -1; }
+  .linkbtn { background: none; border: 1px solid var(--line); color: #93c5fd; border-radius: 8px; padding: 5px 10px; font-size: 13px; cursor: pointer; }
+  .field { display: flex; gap: 8px; align-items: center; }
+  .field input { flex: 1; min-width: 0; font-size: 14px; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+  .deal textarea.notes-box { width: 100%; min-height: 64px; font: 14px/1.4 inherit; padding: 8px 10px; border-radius: 8px;
+                             border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+  .saved { color: var(--muted); font-size: 12px; min-height: 16px; }
+  .lbl2 { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; margin-bottom: 4px; }
   @media (max-width: 600px) { .form { grid-template-columns: 1fr; } .deals { grid-template-columns: 1fr; }
     table th:nth-child(3), table td:nth-child(3), table th:nth-child(4), table td:nth-child(4) { display: none; } }
 </style>
@@ -70,6 +93,10 @@
       <div><label for="f-source">Came from</label><select id="f-source">{% for s in sources %}<option>{{ s }}</option>{% endfor %}</select></div>
       <div><label for="f-received">Date received</label><input id="f-received" type="date"></div>
       <h3>Deal</h3>
+      <div class="full modes">
+        <label class="mode"><input type="radio" name="f-mode" value="auto" checked> Auto-analyze <span>(my comps, ARV rule and rehab)</span></label>
+        <label class="mode"><input type="radio" name="f-mode" value="manual"> I'll enter my own numbers</label>
+      </div>
       <div class="full"><label for="f-address">Property address</label><input id="f-address" placeholder="123 Main St, City, CA 92000"></div>
       <div><label for="f-asking">Their asking price</label><input id="f-asking" type="number" inputmode="numeric" step="1000"></div>
       <div><label for="f-arv">Their ARV</label><input id="f-arv" type="number" inputmode="numeric" step="1000"></div>
@@ -87,6 +114,7 @@
   <div class="people" id="people"></div>
 </div>
 
+<script src="/static/flip_calculator.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -108,42 +136,179 @@ function daysUntil(s) {
   return Math.round((d - t) / 864e5);
 }
 
+let deals = {}, order = [];
+const TAGS = {'GOOD DEAL': ['good', 'good'], 'NEGOTIATE': ['neg', 'offer'], 'PASS': ['pass', 'pass']};
+const NEG_MAX = 0.10;
+
+// The numbers that count right now on a card: typed > saved > analysis (Auto mode).
+function liveNumbers(d) {
+  const card = document.querySelector(`.deal[data-id="${d.id}"]`);
+  const val = f => { const el = card && card.querySelector(`input.num[data-field="${f}"]`); const v = el ? el.value.trim() : '';
+                     return v === '' ? null : Number(v); };
+  const auto = d.mode === 'auto';
+  const tArv = val('arv'), tRehab = val('rehab'), tFee = val('fee');
+  const arv = tArv ?? (auto ? d.auto_arv : null), rehab = tRehab ?? (auto ? d.auto_rehab : null), fee = tFee ?? 0;
+  const manual = !auto || tArv != null || tRehab != null;
+  let mao = null;
+  if (arv && rehab != null && (manual || d.auto_priced)) mao = FlipCalc.maxAllowableOffer(arv, rehab, fee).mao;
+  const tag = mao != null ? (d.asking <= mao ? 'GOOD DEAL' : d.asking <= mao * (1 + NEG_MAX) ? 'NEGOTIATE' : 'PASS')
+            : (auto && d.analysis_done && !manual) ? "CAN'T PRICE" : null;
+  const gap = (mao != null && d.asking != null) ? d.asking - mao : null;
+  return {arv, rehab, fee, mao, tag, gap, gapPct: gap != null ? gap / mao : null, numbers: manual ? 'Manual' : 'Auto'};
+}
+
+function gapText(n) {
+  if (n.gap == null) return '';
+  return n.gap <= 0 ? `Asking is ${money(-n.gap)} under my max offer (${(Math.abs(n.gapPct) * 100).toFixed(1)}%)`
+                    : `Asking is ${money(n.gap)} over my max offer (${(n.gapPct * 100).toFixed(1)}%)`;
+}
+
+// Update the computed parts of a card in place (no re-render: keeps typing focus).
+function refreshNumbers(id) {
+  const d = deals[id], card = document.querySelector(`.deal[data-id="${id}"]`);
+  if (!card) return;
+  const n = liveNumbers(d), [tone, tagCls] = TAGS[n.tag] || ['', 'gray'];
+  card.className = `deal ${tone}`;
+  card.querySelector('.tagslot').innerHTML = n.tag ? `<span class="tag ${tagCls}">${esc(n.tag)}</span>` : '';
+  card.querySelector('.numslot').innerHTML = `<span class="pill ${n.numbers.toLowerCase()}">${n.numbers}</span>`;
+  card.querySelector('.mao').textContent = money(n.mao);
+  const g = card.querySelector('.gap');
+  g.className = `gap ${tone}`;
+  g.textContent = gapText(n) || (n.mao == null ? (d.mode === 'manual' || n.numbers === 'Manual' ? 'Enter your ARV and rehab to get a max offer.' : '') : '');
+}
+
+function numInput(d, field, setFlag, autoVal) {
+  const saved = field === 'fee' ? (d.fee_set ? d.fee : '') : (setFlag ? d['my_' + field] : '');
+  const hint = field === 'fee' ? 'default $0 — their asking includes their fee'
+             : (d.mode === 'auto' && autoVal != null ? `auto: ${money(autoVal)}${setFlag ? ' (clear to use it)' : ''}` : (d.mode === 'auto' ? 'auto: —' : ''));
+  return `<input class="num${setFlag ? ' set' : ''}" type="number" inputmode="numeric" step="1000" min="0"
+            data-id="${d.id}" data-field="${field}" value="${saved === '' || saved == null ? '' : Math.round(saved)}"
+            placeholder="${field === 'fee' ? '0' : (d.mode === 'auto' && autoVal != null ? Math.round(autoVal) : 'enter')}"
+            oninput="refreshNumbers(${d.id})" onchange="saveNum(this)"><span class="hint">${esc(hint)}</span>`;
+}
+
 function dealHtml(d) {
-  const tone = {'GOOD DEAL': 'good', 'NEGOTIATE': 'neg', 'PASS': 'pass'}[d.tag] || '';
-  const tagCls = {'GOOD DEAL': 'good', 'NEGOTIATE': 'offer', 'PASS': 'pass'}[d.tag] || 'gray';
+  const [tone, tagCls] = TAGS[d.tag] || ['', 'gray'];
   const analyzing = d.analysis === 'running';
   const w = d.wholesaler || {};
   const left = daysUntil(d.deadline);
   const due = d.deadline ? `deadline ${shortDate(d.deadline)}${left != null ? (left < 0 ? ' (passed)' : left === 0 ? ' (today)' : ` (${left} day${left === 1 ? '' : 's'})`) : ''}` : '';
-  const gap = d.gap == null ? '' : d.gap <= 0
-    ? `Asking is ${money(-d.gap)} under my max offer (${(Math.abs(d.gap_pct) * 100).toFixed(1)}%)`
-    : `Asking is ${money(d.gap)} over my max offer (${(d.gap_pct * 100).toFixed(1)}%)`;
+  const comps = d.my_comps || [];
   return `
-    <article class="deal ${tone}">
+    <article class="deal ${tone}" data-id="${d.id}">
       <div class="head"><div><div class="addr">${esc(d.address.split(',')[0])}</div>
         <div class="city">${esc(d.address.split(',').slice(1).join(',').trim())}</div></div>
-        ${analyzing ? '<span class="spin">Analyzing…</span>' : d.tag ? `<span class="tag ${tagCls}">${esc(d.tag)}</span>` : ''}</div>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end">
+          ${analyzing ? '<span class="spin">Analyzing…</span>' : ''}<span class="tagslot">${d.tag ? `<span class="tag ${tagCls}">${esc(d.tag)}</span>` : ''}</span>
+          <span class="numslot"><span class="pill ${d.numbers.toLowerCase()}">${d.numbers}</span></span></div></div>
       <div class="from">From <b>${esc(w.name || w.company || '—')}</b>${w.company && w.name ? ' · ' + esc(w.company) : ''}
         · ${esc(d.source || '')} · received ${esc(shortDate(d.received))}${due ? ` · <span class="${left != null && left <= 2 ? 'due' : ''}">${esc(due)}</span>` : ''}
         ${w.phone ? `<br><a href="tel:${esc(w.phone)}">${esc(w.phone)}</a>` : ''}${w.email ? ` · <a href="mailto:${esc(w.email)}">${esc(w.email)}</a>` : ''}</div>
-      ${analyzing ? '<div class="spin">Pulling sold comps and running your numbers — about a minute.</div>' : d.error ? `<div class="error">Analysis failed: ${esc(d.error)}</div>` : `
+      ${analyzing ? '<div class="spin">Pulling sold comps and running your numbers — about a minute. You can type your own numbers meanwhile.</div>' : ''}
+      ${d.error ? `<div class="error">Analysis failed: ${esc(d.error)} — enter your own numbers below.</div>` : ''}
+      ${d.unpriced_reason && !d.error ? `<div class="note">Analysis couldn't price it: ${esc(d.unpriced_reason)} — enter your own numbers below.</div>` : ''}
       <div class="vs">
         <span></span><span class="h">Mine</span><span class="h">Theirs</span>
-        <span class="k">ARV</span><span class="mine">${money(d.my_arv)}</span><span>${money(d.their_arv)}${d.arv_diff != null ? ` <span class="k">(${signed(d.arv_diff)})</span>` : ''}</span>
-        <span class="k">Rehab</span><span class="mine">${money(d.my_rehab)}</span><span>${money(d.their_rehab)}</span>
-        <span class="k">Price</span><span class="mine">${money(d.my_mao)} <span class="k">max</span></span><span>${money(d.asking)} <span class="k">asking</span></span>
+        <span class="k">ARV</span><span>${numInput(d, 'arv', d.arv_set, d.auto_arv)}${d.avg_comp_sold ? `<span class="hint">my comps avg ${money(d.avg_comp_sold)} (${comps.length})</span>` : ''}</span>
+          <span>${money(d.their_arv)}</span>
+        <span class="k">Rehab</span><span>${numInput(d, 'rehab', d.rehab_set, d.auto_rehab)}</span><span>${money(d.their_rehab)}</span>
+        <span class="k">Fee</span><span>${numInput(d, 'fee', d.fee_set, null)}</span><span></span>
+        <span class="k">Price</span><span class="mine"><span class="mao">${money(d.my_mao)}</span> <span class="k">max</span></span><span>${money(d.asking)} <span class="k">asking</span></span>
       </div>
-      ${gap ? `<div class="gap ${tone}">${gap}</div>` : d.unpriced_reason ? `<div class="note">No max offer: ${esc(d.unpriced_reason)}</div>` : ''}
-      ${d.arv_explain ? `<div class="arvcalc">ARV: ${esc(d.arv_explain)}</div>` : ''}
-      ${d.comps.length ? `<div class="comps">Comps: ${d.comps.map(c => `${c.url ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.address.split(',')[0])}</a>` : esc(c.address.split(',')[0])} ${money(c.sold_price)}`).join(' · ')}</div>` : ''}`}
-      ${d.notes ? `<div class="notes">${esc(d.notes)}</div>` : ''}
+      <div class="gap ${tone}"></div>
+      ${d.arv_explain ? `<div class="arvcalc">Auto ARV: ${esc(d.arv_explain)}</div>` : ''}
+      ${d.comps.length ? `<div class="comps">Auto comps: ${d.comps.map(c => `${c.url ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.address.split(',')[0])}</a>` : esc(c.address.split(',')[0])} ${money(c.sold_price)}`).join(' · ')}</div>` : ''}
+      <div class="mycomps"><div class="lbl2">My comps (${comps.length}/5)</div>
+        ${comps.map((c, k) => `<div class="c"><div>${c.url ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.address)}</a>` : esc(c.address)}
+            <div class="m">${money(c.sold_price)}${c.sold_date ? ' · sold ' + esc(c.sold_date) : ''}${c.sqft ? ' · ' + Number(c.sqft).toLocaleString('en-US') + ' sqft' : ''}</div></div>
+            <button class="x" type="button" title="Delete comp" onclick="deleteComp(${d.id}, ${k})">✕</button></div>`).join('')}
+        <div class="addslot">${comps.length < 5 ? `<button class="linkbtn" type="button" onclick="openAddComp(${d.id})">＋ Add comp</button>` : ''}</div></div>
+      <div><div class="lbl2">Photos</div><div class="field">
+        <input type="url" placeholder="https://…" value="${esc(d.photos_url || '')}" onchange="saveField(${d.id}, 'photos_url', this.value)">
+        <a class="linkbtn photos-open" href="${esc(d.photos_url || '#')}" target="_blank" rel="noopener" style="${d.photos_url ? '' : 'visibility:hidden'}">Open ↗</a></div></div>
+      <div><div class="lbl2">Notes</div>
+        <textarea class="notes-box" oninput="noteTyped(${d.id}, this)">${esc(d.notes || '')}</textarea><div class="saved" id="saved-${d.id}"></div></div>
       <div class="row2">
         <select onchange="setStatus(${d.id}, this)" aria-label="Status">${STATUSES.map(s => `<option${s === d.status ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select>
-        ${d.photos_url ? `<a href="${esc(d.photos_url)}" target="_blank" rel="noopener">Photos</a>` : ''}
         ${d.analysis_id && !analyzing ? `<a href="/analyze#${d.analysis_id}">Full analysis</a>` : ''}
         ${d.zillow_url ? `<a href="${esc(d.zillow_url)}" target="_blank" rel="noopener">Zillow</a>` : ''}
+        <span class="error" id="err-${d.id}"></span>
       </div>
     </article>`;
+}
+
+function renderCard(id) {
+  const el = document.querySelector(`.deal[data-id="${id}"]`);
+  if (!el) return;
+  el.outerHTML = dealHtml(deals[id]);
+  refreshNumbers(id);
+}
+
+async function postWork(id, body) {
+  const r = await fetch(`/api/wholesale/deals/${id}/work`, {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                                            body: JSON.stringify(body)});
+  if (r.status === 401) { location.href = '/login'; return null; }
+  const d = await r.json();
+  if (!r.ok) throw new Error(d.error || 'Could not save');
+  deals[id] = d;
+  return d;
+}
+function showErr(id, msg) { const e = $('err-' + id); if (e) e.textContent = msg || ''; }
+
+async function saveNum(input) {
+  const id = +input.dataset.id, f = input.dataset.field, v = input.value.trim();
+  try {
+    await postWork(id, {[f]: v === '' ? null : Number(v)});
+    input.classList.toggle('set', v !== '');
+    showErr(id, ''); refreshNumbers(id); loadPeopleQuietly();
+  } catch (e) { showErr(id, e.message); }
+}
+async function saveField(id, field, value) {
+  try {
+    await postWork(id, {[field]: value});
+    const a = document.querySelector(`.deal[data-id="${id}"] .photos-open`);
+    if (a && field === 'photos_url') { a.href = value || '#'; a.style.visibility = value ? '' : 'hidden'; }
+    showErr(id, '');
+  } catch (e) { showErr(id, e.message); }
+}
+const noteTimers = {};
+function noteTyped(id, box) {
+  $('saved-' + id).textContent = 'Saving…';
+  clearTimeout(noteTimers[id]);
+  noteTimers[id] = setTimeout(async () => {
+    try { await postWork(id, {notes: box.value}); $('saved-' + id).textContent = 'Saved ✓'; }
+    catch (e) { $('saved-' + id).textContent = ''; showErr(id, e.message); }
+  }, 700);
+}
+function openAddComp(id) {
+  const slot = document.querySelector(`.deal[data-id="${id}"] .addslot`);
+  slot.innerHTML = `<div class="addcomp">
+    <input class="full" placeholder="Address" data-k="address">
+    <input type="number" inputmode="numeric" placeholder="Sold price" data-k="sold_price">
+    <input type="date" placeholder="Sold date" data-k="sold_date">
+    <input type="number" inputmode="numeric" placeholder="Sqft" data-k="sqft">
+    <input type="url" placeholder="Zillow / Redfin link" data-k="url">
+    <div class="full" style="display:flex;gap:8px"><button class="linkbtn" type="button" onclick="saveComp(${id})">Save comp</button>
+      <button class="linkbtn" type="button" onclick="renderCard(${id})">Cancel</button></div></div>`;
+  slot.querySelector('input').focus();
+}
+async function saveComp(id) {
+  const slot = document.querySelector(`.deal[data-id="${id}"] .addslot`), c = {};
+  slot.querySelectorAll('input').forEach(i => { c[i.dataset.k] = i.value.trim(); });
+  try { await postWork(id, {comps: [...(deals[id].my_comps || []), c]}); renderCard(id); loadPeopleQuietly(); }
+  catch (e) { showErr(id, e.message); }
+}
+async function deleteComp(id, k) {
+  const c = deals[id].my_comps[k];
+  if (!confirm(`Delete comp ${c.address}?`)) return;
+  try { await postWork(id, {comps: deals[id].my_comps.filter((_, j) => j !== k)}); renderCard(id); }
+  catch (e) { showErr(id, e.message); }
+}
+
+function peopleHtml(people) {
+  return people.length ? `<h2>Wholesalers</h2><table><thead><tr><th>Name</th><th>Company</th><th>Phone</th><th>Email</th><th class="n">Deals</th><th class="n">Good</th><th>Came from</th></tr></thead><tbody>${
+    people.map(p => `<tr><td>${esc(p.name || '—')}</td><td>${esc(p.company || '')}</td><td>${p.phone ? `<a href="tel:${esc(p.phone)}">${esc(p.phone)}</a>` : ''}</td><td>${p.email ? `<a href="mailto:${esc(p.email)}">${esc(p.email)}</a>` : ''}</td><td class="n">${p.deals}</td><td class="n">${p.good}${p.deals ? ` <span class="k" style="color:var(--muted)">(${Math.round(100 * p.good / p.deals)}%)</span>` : ''}</td><td>${esc(p.sources || '')}</td></tr>`).join('')
+  }</tbody></table>` : '';
 }
 
 function render(data) {
@@ -151,13 +316,30 @@ function render(data) {
   $('known').innerHTML = people.map(p => `<option value="${esc(p.name || p.company)}">${esc([p.company, p.phone].filter(Boolean).join(' · '))}</option>`).join('');
   const n = data.deals.length;
   $('status').innerHTML = `${n} deal${n === 1 ? '' : 's'}` + (data.sheet_url ? ` · <a href="${esc(data.sheet_url)}" target="_blank" rel="noopener">Wholesaler Deals sheet</a>` : ' · <span class="error">Sheet not connected yet</span>');
-  $('deals').innerHTML = n ? data.deals.map(dealHtml).join('') : '<div class="empty">No deals yet — add the first one above.</div>';
+  const ids = data.deals.map(d => d.id);
+  const same = ids.length === order.length && ids.every((x, k) => x === order[k]);
+  const focused = document.activeElement && document.activeElement.closest && document.activeElement.closest('.deal');
+  data.deals.forEach(d => {
+    const before = deals[d.id];
+    deals[d.id] = d;
+    // On a refresh, only redraw cards whose analysis changed, and never the one being edited.
+    if (same && before && before.analysis === d.analysis && before.tag === d.tag) return;
+    if (same && focused && +focused.dataset.id === d.id) return;
+    if (same) renderCard(d.id);
+  });
+  if (!same) {
+    order = ids;
+    $('deals').innerHTML = n ? data.deals.map(dealHtml).join('') : '<div class="empty">No deals yet — add the first one above.</div>';
+    ids.forEach(refreshNumbers);
+  }
   if (!n) $('newdeal').open = true;
-  $('people').innerHTML = people.length ? `<h2>Wholesalers</h2><table><thead><tr><th>Name</th><th>Company</th><th>Phone</th><th>Email</th><th class="n">Deals</th><th class="n">Good</th><th>Came from</th></tr></thead><tbody>${
-    people.map(p => `<tr><td>${esc(p.name || '—')}</td><td>${esc(p.company || '')}</td><td>${p.phone ? `<a href="tel:${esc(p.phone)}">${esc(p.phone)}</a>` : ''}</td><td>${p.email ? `<a href="mailto:${esc(p.email)}">${esc(p.email)}</a>` : ''}</td><td class="n">${p.deals}</td><td class="n">${p.good}${p.deals ? ` <span class="k" style="color:var(--muted)">(${Math.round(100 * p.good / p.deals)}%)</span>` : ''}</td><td>${esc(p.sources || '')}</td></tr>`).join('')
-  }</tbody></table>` : '';
+  $('people').innerHTML = peopleHtml(people);
   clearTimeout(pollTimer);
   if (data.deals.some(d => d.analysis === 'running')) pollTimer = setTimeout(load, 3000);
+}
+
+async function loadPeopleQuietly() {
+  try { const r = await fetch('/api/wholesale/deals'); if (r.ok) { const d = await r.json(); people = d.wholesalers; $('people').innerHTML = peopleHtml(people); } } catch (e) {}
 }
 
 async function load() {
@@ -186,7 +368,8 @@ $('deal-form').addEventListener('submit', async ev => {
       body: JSON.stringify({name: v('f-name'), company: v('f-company'), phone: v('f-phone'), email: v('f-email'),
                             source: v('f-source'), received: v('f-received'), address: v('f-address'),
                             asking: v('f-asking'), their_arv: v('f-arv'), their_rehab: v('f-rehab'),
-                            deadline: v('f-deadline'), photos_url: v('f-photos'), notes: $('f-notes').value})
+                            deadline: v('f-deadline'), photos_url: v('f-photos'), notes: $('f-notes').value,
+                            mode: document.querySelector('input[name=f-mode]:checked').value})
     });
     if (r.status === 401) { location.href = '/login'; return; }
     const d = await r.json();

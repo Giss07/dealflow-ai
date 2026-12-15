@@ -86,27 +86,57 @@ def wholesale_create():
     if photos and not re.match(r"https?://", photos):
         return jsonify({"error": "The photos link should start with http"}), 400
     source = _text(body, "source", 50)
+    manual = body.get("mode") == "manual"            # "I'll enter my own numbers": no analysis
     db = get_session()
     try:
         w = wd.find_or_create_wholesaler(db, name, _text(body, "company"), _text(body, "phone", 50), email)
-        a = AddressAnalysis(query=address, asking_price=asking, status="running")
-        db.add(a)
-        db.flush()
+        a = None
+        if not manual:
+            a = AddressAnalysis(query=address, asking_price=asking, status="running")
+            db.add(a)
+            db.flush()
         deal = WholesalerDeal(wholesaler_id=w.id, received_date=_text(body, "received", 20) or date.today().isoformat(),
                               source=source if source in wd.SOURCES else (source or "Other"), address=address,
                               asking=asking, their_arv=their_arv, their_rehab=their_rehab,
                               deadline=_text(body, "deadline", 30), photos_url=photos,
-                              notes=str(body.get("notes") or "")[:4000], status="New", analysis_id=a.id)
+                              notes=str(body.get("notes") or "")[:4000], status="New",
+                              analysis_id=a.id if a else None,
+                              work=json.dumps({"mode": "manual" if manual else "auto"}))
         db.add(deal)
         db.commit()
-        deal_id, analysis_id = deal.id, a.id
+        deal_id, analysis_id = deal.id, (a.id if a else None)
     finally:
         db.close()
     wd.sync_sheet(deal_id)                      # the row appears right away; numbers follow
-    threading.Thread(target=_analyze_then_finish, args=(analysis_id, address, deal_id), daemon=True,
-                     name=f"wholesale-{deal_id}").start()
-    logger.info(f"[wholesale] deal {deal_id} saved: {address} asking ${asking:,} — analysis {analysis_id} started")
+    if analysis_id:
+        threading.Thread(target=_analyze_then_finish, args=(analysis_id, address, deal_id), daemon=True,
+                         name=f"wholesale-{deal_id}").start()
+    logger.info(f"[wholesale] deal {deal_id} saved: {address} asking ${asking:,} — "
+                + (f"analysis {analysis_id} started" if analysis_id else "manual numbers"))
     return jsonify({"id": deal_id, "analysis_id": analysis_id})
+
+
+@bp.route("/api/wholesale/deals/<int:deal_id>/work", methods=["POST"])
+def wholesale_work(deal_id):
+    """Save the owner's edits on a card: arv, rehab, fee (blank = back to the
+    analysis / $0), comps, photos_url, notes — any subset."""
+    body = request.get_json(silent=True) or {}
+    changes = {k: body[k] for k in ("arv", "rehab", "fee", "comps", "photos_url", "notes") if k in body}
+    if not changes:
+        return jsonify({"error": "Nothing to save"}), 400
+    try:
+        deal = wd.update_work(deal_id, changes)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    if not deal:
+        return jsonify({"error": "Not found"}), 404
+    db = get_session()
+    try:
+        w = db.get(Wholesaler, deal.wholesaler_id)
+        a = db.get(AddressAnalysis, deal.analysis_id) if deal.analysis_id else None
+        return jsonify(_deal_json(deal, w, a.status if a else None))
+    finally:
+        db.close()
 
 
 @bp.route("/api/wholesale/deals/<int:deal_id>/status", methods=["POST"])
