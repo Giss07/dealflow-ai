@@ -26,7 +26,7 @@ from datetime import datetime
 logger = logging.getLogger(__name__)
 
 STATUSES = ["New", "Analyzing", "Offer made", "Under contract", "Passed", "Closed"]
-SOURCES = ["Facebook group", "Text", "Email", "Other"]
+SOURCES = ["Facebook group", "SubTo student", "Text", "Email", "Other"]
 NEGOTIATE_MAX = 0.10                       # asking up to 10% over my max offer
 SHEET_TITLE = "Wholesaler Deals"
 
@@ -35,7 +35,7 @@ DEAL_HEADER = ["Deal #", "Date Received", "Wholesaler", "Company", "Phone", "Ema
                "My ARV", "ARV Difference", "My Rehab", "My Max Offer", "Gap $", "Gap %", "Tag", "Status",
                "Comp 1", "Comp 1 Sold", "Comp 2", "Comp 2 Sold", "Comp 3", "Comp 3 Sold",
                "ARV Calculation", "Zillow"]
-WHOLESALER_HEADER = ["Name", "Company", "Phone", "Email", "Deals Sent", "Good Deals", "Last Deal"]
+WHOLESALER_HEADER = ["Name", "Company", "Phone", "Email", "Deals Sent", "Good Deals", "Last Deal", "Came From"]
 TABS = [("Deals", DEAL_HEADER), ("Wholesalers", WHOLESALER_HEADER)]
 
 
@@ -130,8 +130,16 @@ def find_or_create_wholesaler(db, name, company, phone, email):
     return hit
 
 
+def came_from(deals):
+    """'SubTo student 2 · Text 1' — where a wholesaler's deals came from, most first."""
+    from collections import Counter
+    counts = Counter(d.source or "Other" for d in deals)
+    order = {s: i for i, s in enumerate(SOURCES)}
+    return " · ".join(f"{s} {n}" for s, n in sorted(counts.items(), key=lambda x: (-x[1], order.get(x[0], 99), x[0])))
+
+
 def wholesaler_stats(db):
-    """[{id, name, company, phone, email, deals, good, last}] — most deals first."""
+    """[{id, name, company, phone, email, deals, good, last, sources}] — most deals first."""
     from database import Wholesaler, WholesalerDeal
     deals = db.query(WholesalerDeal).all()
     out = []
@@ -139,7 +147,7 @@ def wholesaler_stats(db):
         mine = [d for d in deals if d.wholesaler_id == w.id]
         out.append({"id": w.id, "name": w.name, "company": w.company, "phone": w.phone, "email": w.email,
                     "deals": len(mine), "good": sum(1 for d in mine if d.tag == "GOOD DEAL"),
-                    "last": max((d.received_date or "" for d in mine), default="")})
+                    "last": max((d.received_date or "" for d in mine), default=""), "sources": came_from(mine)})
     return sorted(out, key=lambda x: (-x["deals"], -x["good"], (x["name"] or "").lower()))
 
 
@@ -211,9 +219,11 @@ def sync_sheet(deal_id):
         if at is None:
             at = max([i + 1 for i, v in enumerate(ids) if str(v).strip()] or [1]) + 1
         _check(s.put(f"{base}/values/Deals!A{at}", params={"valueInputOption": "USER_ENTERED"}, json={"values": [row]}))
-        people = [[x["name"] or "", x["company"] or "", x["phone"] or "", x["email"] or "", x["deals"], x["good"], x["last"]]
-                  for x in stats]
-        _check(s.post(f"{base}/values/Wholesalers!A2:G:clear", json={}))
+        people = [[x["name"] or "", x["company"] or "", x["phone"] or "", x["email"] or "", x["deals"], x["good"], x["last"],
+                   x["sources"]] for x in stats]
+        _check(s.put(f"{base}/values/Wholesalers!A1", params={"valueInputOption": "RAW"},
+                     json={"values": [WHOLESALER_HEADER]}))          # keeps the header current (Came From added later)
+        _check(s.post(f"{base}/values/Wholesalers!A2:H:clear", json={}))
         if people:
             _check(s.put(f"{base}/values/Wholesalers!A2", params={"valueInputOption": "USER_ENTERED"},
                          json={"values": people}))

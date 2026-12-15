@@ -76,10 +76,12 @@ class FakeSheet:
             self.deals[int(url.rsplit("A", 1)[1])] = json["values"][0]
         elif "/values/Wholesalers!A2" in url:
             self.people = json["values"]
+        elif "/values/Wholesalers!A1" in url:
+            self.people_header = json["values"][0]
         return Resp({})
 
     def post(self, url, json=None):
-        if "Wholesalers!A2:G:clear" in url:
+        if "Wholesalers!A2:H:clear" in url:
             self.people = []
         return Resp({})
 
@@ -164,7 +166,8 @@ def test_page_and_flow():
     check("unknown status → 400", client.post(f"/api/wholesale/deals/{d['id']}/status", json={"status": "Maybe"}).status_code == 400)
 
     LOOKUP["9 Pricey Rd, Rialto, CA 92376"] = listing("9 Pricey Rd, Rialto, CA 92376")
-    _, d2 = save(address="9 Pricey Rd, Rialto, CA 92376", asking=540000, name="tony flips", email="", phone="909.555.0101")
+    _, d2 = save(address="9 Pricey Rd, Rialto, CA 92376", asking=540000, name="tony flips", email="", phone="909.555.0101",
+                 source="SubTo student")
     check("over 10% → PASS", d2["tag"] == "PASS" and round(d2["gap_pct"] * 100, 1) == 17.0, d2["gap_pct"])
     LOOKUP["7 Close St, Rialto, CA 92376"] = listing("7 Close St, Rialto, CA 92376")
     _, d3 = save(address="7 Close St, Rialto, CA 92376", asking=490000, name="Dana Deals", company="", phone="", email="dana@deals.com")
@@ -178,6 +181,14 @@ def test_page_and_flow():
     check("same wholesaler matched by phone / email (any formatting): 2 people, not 4", len(people) == 2, people)
     check("Tony: 2 deals, 1 good", tony["deals"] == 2 and tony["good"] == 1, tony)
     check("Dana: 2 deals, 0 good", dana["deals"] == 2 and dana["good"] == 0, dana)
+    check("SubTo student is an option, right after Facebook group",
+          wd.SOURCES[:2] == ["Facebook group", "SubTo student"] and b"<option>SubTo student</option>" in client.get("/wholesaler-deals").data)
+    check("…saved on the deal and in the sheet's Source column",
+          d2["source"] == "SubTo student" and SHEET.deals[3][wd.DEAL_HEADER.index("Source")] == "SubTo student", SHEET.deals.get(3))
+    check("Wholesalers list: where Tony's deals came from", tony["sources"] == "Facebook group 1 · SubTo student 1", tony["sources"])
+    check("Wholesalers tab: Came From column and header",
+          any(r[0] == "Tony Flips" and r[7] == "Facebook group 1 · SubTo student 1" for r in SHEET.people)
+          and SHEET.people_header[-1] == "Came From", SHEET.people)
     check("Wholesalers tab mirrors the list", sorted(r[0] for r in SHEET.people) == ["Dana Deals", "Tony Flips"]
           and any(r[0] == "Tony Flips" and r[4] == 2 and r[5] == 1 for r in SHEET.people), SHEET.people)
     check("the agent's offer tracker was never read or written", TRACKER_CALLS == [], TRACKER_CALLS)

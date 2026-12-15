@@ -153,8 +153,8 @@ function render(data) {
   $('status').innerHTML = `${n} deal${n === 1 ? '' : 's'}` + (data.sheet_url ? ` · <a href="${esc(data.sheet_url)}" target="_blank" rel="noopener">Wholesaler Deals sheet</a>` : ' · <span class="error">Sheet not connected yet</span>');
   $('deals').innerHTML = n ? data.deals.map(dealHtml).join('') : '<div class="empty">No deals yet — add the first one above.</div>';
   if (!n) $('newdeal').open = true;
-  $('people').innerHTML = people.length ? `<h2>Wholesalers</h2><table><thead><tr><th>Name</th><th>Company</th><th>Phone</th><th>Email</th><th class="n">Deals</th><th class="n">Good</th></tr></thead><tbody>${
-    people.map(p => `<tr><td>${esc(p.name || '—')}</td><td>${esc(p.company || '')}</td><td>${p.phone ? `<a href="tel:${esc(p.phone)}">${esc(p.phone)}</a>` : ''}</td><td>${p.email ? `<a href="mailto:${esc(p.email)}">${esc(p.email)}</a>` : ''}</td><td class="n">${p.deals}</td><td class="n">${p.good}${p.deals ? ` <span class="k" style="color:var(--muted)">(${Math.round(100 * p.good / p.deals)}%)</span>` : ''}</td></tr>`).join('')
+  $('people').innerHTML = people.length ? `<h2>Wholesalers</h2><table><thead><tr><th>Name</th><th>Company</th><th>Phone</th><th>Email</th><th class="n">Deals</th><th class="n">Good</th><th>Came from</th></tr></thead><tbody>${
+    people.map(p => `<tr><td>${esc(p.name || '—')}</td><td>${esc(p.company || '')}</td><td>${p.phone ? `<a href="tel:${esc(p.phone)}">${esc(p.phone)}</a>` : ''}</td><td>${p.email ? `<a href="mailto:${esc(p.email)}">${esc(p.email)}</a>` : ''}</td><td class="n">${p.deals}</td><td class="n">${p.good}${p.deals ? ` <span class="k" style="color:var(--muted)">(${Math.round(100 * p.good / p.deals)}%)</span>` : ''}</td><td>${esc(p.sources || '')}</td></tr>`).join('')
   }</tbody></table>` : '';
   clearTimeout(pollTimer);
   if (data.deals.some(d => d.analysis === 'running')) pollTimer = setTimeout(load, 3000);
