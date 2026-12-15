@@ -24,6 +24,8 @@ app.permanent_session_lifetime = timedelta(days=7)
 
 from distressed_page import bp as distressed_bp  # Distressed Deals page (/distressed)
 app.register_blueprint(distressed_bp)
+from public_pages import bp as public_bp  # public /about and /privacy (no login)
+app.register_blueprint(public_bp)
 
 DASHBOARD_PASSWORD = os.getenv("DASHBOARD_PASSWORD", "dealflow2026")
 
@@ -56,8 +58,10 @@ except Exception as e:
 
 @app.before_request
 def check_auth():
-    """Require login for all routes except health, login, and static."""
-    open_paths = {"/health", "/login", "/logout"}
+    """Require login for all routes except health, login, static and the public
+    /about and /privacy pages (the Google sign-in's consent screen links to them)."""
+    from public_pages import PUBLIC_PATHS
+    open_paths = {"/health", "/login", "/logout"} | PUBLIC_PATHS
     if not DASHBOARD_PASSWORD:
         return
     if request.path in open_paths or request.path.startswith("/static/"):

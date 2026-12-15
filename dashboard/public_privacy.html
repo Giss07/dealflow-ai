@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Privacy Policy — DealFlow</title>
+{% include "_public_style.html" %}
+</head><body><div class="wrap">
+<nav><a href="/about">Home</a><a href="/privacy">Privacy policy</a></nav>
+<h1>Privacy Policy</h1>
+<p class="muted">Last updated {{ updated }}</p>
+
+<p>DealFlow is a private tool used by a single person, its owner, to evaluate real-estate deals and
+manage her own offers. This policy explains what DealFlow does with Google account data when the owner
+signs in with Google.</p>
+
+<h2>What DealFlow accesses</h2>
+<ul>
+  <li><b>Gmail</b> (the owner's own account only): to create offer emails as <b>drafts</b> that she reviews
+      and sends herself; to read the threads of those offer emails, so it can tell when she has sent one
+      and when the listing agent has replied; and to send short follow-up replies in those same threads on
+      her behalf. It does not read, analyze or store any other email.</li>
+  <li><b>Google Drive</b>, limited to files DealFlow itself creates: two spreadsheets in the owner's Drive
+      ("My Direct Offers" and "Wholesaler Deals") that record her offers. It cannot see any other file.</li>
+</ul>
+
+<h2>How the data is used and stored</h2>
+<ul>
+  <li>Information from these emails — the listing agent's name and address, the date sent, whether the
+      agent replied — is stored in DealFlow's private database and in the owner's own spreadsheets, only
+      to show her the status of her offers and to stop follow-ups once an agent replies.</li>
+  <li>The sign-in token is kept only on DealFlow's private server, is never shared, and is used only for
+      the actions above.</li>
+  <li>DealFlow has no other users, shows no advertising, and never sells, rents or shares Google user data
+      with anyone. Google user data is not used to train AI or machine-learning models.</li>
+</ul>
+
+<h2>Google API Services User Data Policy</h2>
+<p>DealFlow's use and transfer of information received from Google APIs adheres to the
+<a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>,
+including the Limited Use requirements.</p>
+
+<h2>Removing access and deleting data</h2>
+<p>Access can be removed at any time at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.
+To have DealFlow's stored records deleted, email the address below.</p>
+
+<h2>Contact</h2>
+<p><a href="mailto:{{ contact }}">{{ contact }}</a></p>
+</div></body></html>
