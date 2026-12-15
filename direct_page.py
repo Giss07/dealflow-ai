@@ -63,11 +63,11 @@ def direct_prepare():
         return jsonify({"error": str(e)}), 400
     agent = do.agent_info(card["address"])
     me = do.owner()
-    has_pof = do.proof_of_funds() is not None
+    has_pof = do.POF_ENABLED and do.proof_of_funds() is not None
     import gmail_user
     return jsonify({
         "address": card["address"], "agent": agent, "me": me, "has_pof": has_pof,
-        "gmail_connected": gmail_user.connected(),
+        "gmail_connected": gmail_user.connected(), "pof_enabled": do.POF_ENABLED,
         "subject": do.default_subject(card["address"]), "offer": offer,
         "body": do.default_body(card["address"], offer or 0, agent["name"], me, has_pof),
         "previous": do.card_info(existing) if existing else None,

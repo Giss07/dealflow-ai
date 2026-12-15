@@ -151,10 +151,14 @@ def test_text():
     me = {"name": "Gissel", "email": "gescobarrei@gmail.com"}
     body = do.default_body(ADDR, 461400, "Mercy Ejiaga", me, True)
     check("subject", do.default_subject(ADDR) == f"Cash Offer – {ADDR}")
-    for want in ("Hi Mercy,", "$461,400", "All cash", "Close in 10 days", "3-day inspection", "1% EMD ($4,614)",
-                 "as-is", "Proof of funds is attached.", "Thank you,\nGissel\ngescobarrei@gmail.com"):
+    for want in ("Hi Mercy,", "$461,400, all cash", "No financing or appraisal contingency",
+                 "Close of escrow in 14 days, or on your seller's timeline", "7-day inspection period",
+                 "1% EMD ($4,614)", "As-is: the seller doesn't need to make any repairs or clean out the property",
+                 "You're welcome to represent me on this, or I can bring my own agent, whichever works best for you and your seller.",
+                 "Is there anything that would make this work better for your seller, like timing or price?\n\nThank you,\nGissel\ngescobarrei@gmail.com"):
         check(f"body has {want!r}", want in body, body)
-    check("no proof-of-funds line when not attached", "Proof of funds" not in do.default_body(ADDR, 1, "", me, False))
+    check("no 10-day close or 3-day inspection left", "10 days" not in body and "3-day" not in body)
+    check("proof of funds never mentioned (off for now), even when asked", "roof of funds" not in body)
     check("no agent name → 'Hello,'", do.default_body(ADDR, 1, "", me, False).startswith("Hello,"))
     o = types.SimpleNamespace(offer=461400, address=ADDR)
     f = [do.followup_body(n, o, "Mercy Ejiaga", me) for n in (1, 2, 3)]
@@ -184,9 +188,9 @@ def test_prepare_and_draft():
     check("no email address → 400", client.post("/api/direct/draft", json={**base, "to": ""}).status_code == 400)
     r = client.post("/api/direct/draft", json={**base, "to": "gescobarrei@gmail.com"})
     d = r.get_json()
-    check("draft created in Gmail with the proof of funds attached",
+    check("draft created in Gmail — no attachment even with a PDF uploaded (proof of funds off for now)",
           r.status_code == 200 and GMAIL.last_draft["to"] == "gescobarrei@gmail.com"
-          and GMAIL.last_draft["attachment"][0] == "pof.pdf" and d["direct"]["status"] == "draft", d)
+          and GMAIL.last_draft["attachment"] is None and d["direct"]["status"] == "draft", d)
     check("a row goes to My Direct Offers: Lead Source Direct, agent columns, Draft",
           SHEET_ROWS and SHEET_ROWS[-1][do.COL["Lead Source"]] == "Direct"
           and SHEET_ROWS[-1][do.COL["Agent Name"]] == "Mercy Ejiaga"

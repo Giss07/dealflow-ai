@@ -169,8 +169,8 @@ function renderEmail() {
     <label for="em-offer">Your offer</label><input id="em-offer" class="small" type="number" inputmode="numeric" step="1000" value="${Math.round(d.offer || 0)}" onchange="emailOfferChanged()">
     <label for="em-subject">Subject</label><input id="em-subject" class="small" type="text" value="${esc(d.subject)}">
     <label for="em-text">Message</label><textarea id="em-text" oninput="bodyEdited = true">${esc(d.body)}</textarea>
-    <label class="check"><input id="em-pof" type="checkbox" ${d.has_pof ? 'checked' : 'disabled'} onchange="emailOfferChanged()">
-      Attach proof of funds ${d.has_pof ? '' : '— <a href="/settings" target="_blank">upload it in Settings</a>'}</label>
+    ${d.pof_enabled ? `<label class="check"><input id="em-pof" type="checkbox" ${d.has_pof ? 'checked' : 'disabled'} onchange="emailOfferChanged()">
+      Attach proof of funds ${d.has_pof ? '' : '— <a href="/settings" target="_blank">upload it in Settings</a>'}</label>` : ''}
     ${d.gmail_connected ? '' : '<div class="err">Gmail isn’t connected yet — the draft can’t be created.</div>'}
     <div class="note">From your Gmail. This creates a <b>draft</b> — open it in Gmail, review, and press Send yourself.
       After you send it, polite follow-ups go out in the same thread on day 2, 5 and 10 (Mon–Fri, 9–5 Pacific) until the agent replies, the listing goes pending/sold, or you stop them.</div>
@@ -184,7 +184,7 @@ function renderEmail() {
 async function emailOfferChanged() {
   if (bodyEdited) return;                       // keep the owner's own wording
   const q = new URLSearchParams({address: emailData.address, offer: $('em-offer').value, agent: emailData.agent.name || '',
-                                 pof: $('em-pof').checked ? '1' : '0'});
+                                 pof: $('em-pof')?.checked ? '1' : '0'});
   try { const r = await fetch('/api/direct/body?' + q); const d = await r.json(); if (r.ok) $('em-text').value = d.body; } catch (e) {}
 }
 async function copyOffer(btn) {
@@ -201,7 +201,7 @@ async function createDraft() {
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({...trackerSource(), zip: c.zip, address: c.address, to: $('em-to').value.trim(),
                             subject: $('em-subject').value, body: $('em-text').value, offer: Number($('em-offer').value),
-                            attach_pof: $('em-pof').checked, agent: emailData.agent})
+                            attach_pof: !!$('em-pof')?.checked, agent: emailData.agent})
     });
     if (r.status === 401) { location.href = '/login'; return; }
     const d = await r.json();

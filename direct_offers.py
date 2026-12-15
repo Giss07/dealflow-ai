@@ -112,20 +112,27 @@ def default_subject(address):
     return f"Cash Offer – {address}"
 
 
-def default_body(address, offer, agent_name, me, attach_pof):
-    """The first email: short, professional, every term on its own line."""
+# Proof of funds is off for now (owner, 2026-12-15): never attached or mentioned.
+# The upload on Settings stays, ready for when it's turned back on.
+POF_ENABLED = False
+
+
+def default_body(address, offer, agent_name, me, attach_pof=False):
+    """The first email: short and friendly, every term on its own line."""
     hi = f"Hi {first_name(agent_name)}," if first_name(agent_name) else "Hello,"
     lines = [hi, "",
              f"I'd like to make a cash offer on {address}:", "",
-             f"• Price: {money(offer)}",
-             "• All cash — no financing or appraisal contingency",
-             "• Close in 10 days",
-             "• 3-day inspection period",
+             f"• Price: {money(offer)}, all cash",
+             "• No financing or appraisal contingency",
+             "• Close of escrow in 14 days, or on your seller's timeline",
+             "• 7-day inspection period",
              f"• 1% EMD ({money(round(offer * 0.01))})",
-             "• Buying as-is — no repairs or credits requested", ""]
-    if attach_pof:
+             "• As-is: the seller doesn't need to make any repairs or clean out the property", ""]
+    if attach_pof and POF_ENABLED:
         lines += ["Proof of funds is attached.", ""]
-    lines += ["Please let me know if the seller would like to move forward, or if you need anything else from me.", "",
+    lines += ["You're welcome to represent me on this, or I can bring my own agent, "
+              "whichever works best for you and your seller.", "",
+              "Is there anything that would make this work better for your seller, like timing or price?", "",
               "Thank you,", me["name"]]
     if me.get("email"):
         lines.append(me["email"])
@@ -138,7 +145,7 @@ def followup_body(n, o, agent_name, me):
     street = o.address.split(",")[0]
     text = {
         1: f"Just following up on my cash offer of {money(o.offer)} for {street}. "
-           f"I can close in 10 days. Happy to answer any questions.",
+           f"I can close in 14 days or on your seller's timeline. Happy to answer any questions.",
         2: f"Checking in again on my offer for {street}. Is the seller open to it, "
            f"or is there a price that would work?",
         3: f"One last follow-up on {street}: my cash offer of {money(o.offer)} still "
@@ -333,8 +340,8 @@ def create(card, to, subject, body, offer, attach_pof, agent, gmail=None):
     """Gmail draft + DirectOffer row + sheet row. → DirectOffer."""
     from database import DirectOffer, get_session
     gmail = gmail or __import__("gmail_user")
-    attachment = proof_of_funds() if attach_pof else None
-    if attach_pof and not attachment:
+    attachment = proof_of_funds() if (attach_pof and POF_ENABLED) else None
+    if attach_pof and POF_ENABLED and not attachment:
         raise ValueError("No proof of funds uploaded yet — add it in Settings")
     d = gmail.create_draft(to, subject, body, attachment)
     o = DirectOffer(address_key=property_key(card["address"]), address=card["address"], zip_code=card.get("zip"),
