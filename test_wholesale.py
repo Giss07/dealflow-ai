@@ -85,7 +85,14 @@ class FakeSheet:
 
     def post(self, url, json=None):
         if url.endswith(":batchUpdate"):
-            self.formats = json["requests"]
+            dels = [r["deleteDimension"]["range"] for r in json["requests"] if "deleteDimension" in r]
+            if dels:                                      # delete rows (0-based), shifting the rest up
+                rows = [self.deals[k] for k in sorted(self.deals)]
+                for rg in sorted(dels, key=lambda x: -x["startIndex"]):
+                    del rows[rg["startIndex"]:rg["endIndex"]]
+                self.deals = {i + 1: r for i, r in enumerate(rows)}
+            else:
+                self.formats = json["requests"]
         if "Wholesalers!A2:H:clear" in url:
             self.people = []
         return Resp({})
@@ -363,11 +370,37 @@ def _deal(did):
         db.close()
 
 
+def test_delete():
+    print("\n=== Delete a deal ===")
+    from database import AddressAnalysis, get_session
+    LOOKUP["5 Delete Me Rd, Rialto, CA 92376"] = listing("5 Delete Me Rd, Rialto, CA 92376")
+    _, d = save(address="5 Delete Me Rd, Rialto, CA 92376", name="Del Only", company="", phone="", email="del@only.com")
+    before = sorted(r[0] for r in SHEET.deals.values() if r[0] != "Deal #")
+    check("page has a Delete button with an 'Are you sure?' confirm",
+          "deleteDeal(" in client.get("/wholesaler-deals").get_data(as_text=True)
+          and "Are you sure?" in client.get("/wholesaler-deals").get_data(as_text=True))
+    r = client.delete(f"/api/wholesale/deals/{d['id']}")
+    check("delete → 200", r.status_code == 200 and r.get_json()["address"] == "5 Delete Me Rd, Rialto, CA 92376", r.get_json())
+    data = client.get("/api/wholesale/deals").get_json()
+    check("card gone", all(x["id"] != d["id"] for x in data["deals"]))
+    after = sorted(r[0] for r in SHEET.deals.values() if r[0] != "Deal #")
+    check("its sheet row deleted, every other row kept",
+          after == [x for x in before if x != d["id"]] and SHEET.deals[1] == wd.DEAL_HEADER, (before, after))
+    person = next(p for p in data["wholesalers"] if p["name"] == "Del Only")
+    check("the wholesaler stays in the list with 0 deals", person["deals"] == 0 and person["good"] == 0 and person["sources"] == "", person)
+    check("…and in the sheet's Wholesalers tab", any(r[0] == "Del Only" and r[4] == 0 for r in SHEET.people), SHEET.people)
+    db = get_session()
+    check("the analysis made for it is gone too", db.get(AddressAnalysis, d["analysis_id"]) is None)
+    db.close()
+    check("unknown deal → 404", client.delete(f"/api/wholesale/deals/{d['id']}").status_code == 404)
+
+
 if __name__ == "__main__":
     test_tags()
     test_page_and_flow()
     test_my_own_numbers()
     test_watch()
+    test_delete()
     print(f"\n=== {'ALL PASS' if not FAILS else str(len(FAILS)) + ' FAILED: ' + ', '.join(FAILS)} ===")
     sys.stdout.flush()
     os._exit(1 if FAILS else 0)

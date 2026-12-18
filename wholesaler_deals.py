@@ -360,6 +360,59 @@ def _format_deal_columns(s, base):
     _formatted["done"] = True
 
 
+def _write_people(s, base, stats):
+    """Rewrite the Wholesalers tab from wholesaler_stats (everyone, 0 deals included)."""
+    people = [[x["name"] or "", x["company"] or "", x["phone"] or "", x["email"] or "", x["deals"], x["good"], x["last"],
+               x["sources"]] for x in stats]
+    _check(s.put(f"{base}/values/Wholesalers!A1", params={"valueInputOption": "RAW"},
+                 json={"values": [WHOLESALER_HEADER]}))              # keeps the header current (Came From added later)
+    _check(s.post(f"{base}/values/Wholesalers!A2:H:clear", json={}))
+    if people:
+        _check(s.put(f"{base}/values/Wholesalers!A2", params={"valueInputOption": "USER_ENTERED"},
+                     json={"values": people}))
+
+
+def delete_deal(deal_id):
+    """Remove a deal completely: its record, the analysis made for it, and its
+    sheet row (Deal # match); then recount the Wholesalers tab. The wholesaler
+    stays in the list, even with 0 deals. → the deleted deal's address, or None."""
+    from database import AddressAnalysis, WholesalerDeal, get_session
+    db = get_session()
+    try:
+        deal = db.get(WholesalerDeal, deal_id)
+        if not deal:
+            return None
+        address, analysis_id = deal.address, deal.analysis_id
+        others = db.query(WholesalerDeal).filter(WholesalerDeal.analysis_id == analysis_id,
+                                                 WholesalerDeal.id != deal_id).count() if analysis_id else 0
+        db.delete(deal)
+        if analysis_id and not others:
+            a = db.get(AddressAnalysis, analysis_id)
+            if a:
+                db.delete(a)
+        db.commit()
+        stats = wholesaler_stats(db)
+    finally:
+        db.close()
+    logger.info(f"[wholesale] deal {deal_id} deleted: {address}")
+    if sheet_id():
+        try:
+            s, base = _session()
+            ids = _check(s.get(f"{base}/values/Deals!A1:A", params={"majorDimension": "COLUMNS"})).get("values", [[]])
+            ids = ids[0] if ids else []
+            rows = [i for i, v in enumerate(ids) if i > 0 and str(v).strip() == str(deal_id)]
+            if rows:
+                meta = _check(s.get(base, params={"fields": "sheets.properties(sheetId,title)"}))
+                tab = next(p["properties"]["sheetId"] for p in meta["sheets"] if p["properties"]["title"] == "Deals")
+                _check(s.post(f"{base}:batchUpdate", json={"requests": [
+                    {"deleteDimension": {"range": {"sheetId": tab, "dimension": "ROWS", "startIndex": i, "endIndex": i + 1}}}
+                    for i in sorted(rows, reverse=True)]}))
+            _write_people(s, base, stats)
+        except Exception as e:
+            logger.error(f"[wholesale] sheet clean-up for deleted deal {deal_id} failed: {e}")
+    return address
+
+
 def sync_sheet(deal_id):
     """Write the deal's row (found by Deal #, else appended) and refresh the Wholesalers tab."""
     from database import Wholesaler, WholesalerDeal, get_session
@@ -386,14 +439,7 @@ def sync_sheet(deal_id):
                      json={"values": [DEAL_HEADER]}))                # keeps the header in step with the columns
         _format_deal_columns(s, base)
         _check(s.put(f"{base}/values/Deals!A{at}", params={"valueInputOption": "USER_ENTERED"}, json={"values": [row]}))
-        people = [[x["name"] or "", x["company"] or "", x["phone"] or "", x["email"] or "", x["deals"], x["good"], x["last"],
-                   x["sources"]] for x in stats]
-        _check(s.put(f"{base}/values/Wholesalers!A1", params={"valueInputOption": "RAW"},
-                     json={"values": [WHOLESALER_HEADER]}))          # keeps the header current (Came From added later)
-        _check(s.post(f"{base}/values/Wholesalers!A2:H:clear", json={}))
-        if people:
-            _check(s.put(f"{base}/values/Wholesalers!A2", params={"valueInputOption": "USER_ENTERED"},
-                         json={"values": people}))
+        _write_people(s, base, stats)
         return True
     except Exception as e:
         logger.error(f"[wholesale] sheet update for deal {deal_id} failed: {e}")

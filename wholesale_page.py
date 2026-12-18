@@ -168,3 +168,12 @@ def wholesale_status(deal_id):
         db.close()
     wd.sync_sheet(deal_id)
     return jsonify({"ok": True, "status": status, "deal": out})
+
+
+@bp.route("/api/wholesale/deals/<int:deal_id>", methods=["DELETE"])
+def wholesale_delete(deal_id):
+    """Delete a deal completely (card, record, sheet row); the wholesaler stays."""
+    address = wd.delete_deal(deal_id)
+    if address is None:
+        return jsonify({"error": "Not found"}), 404
+    return jsonify({"ok": True, "deleted": deal_id, "address": address})

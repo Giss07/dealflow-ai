@@ -76,6 +76,7 @@
   .watch details { margin-top: 4px; font-size: 12px; color: var(--muted); }
   .watch summary { cursor: pointer; }
   a.linkbtn { text-decoration: none; }
+  .linkbtn.del { color: #fca5a5; margin-left: auto; }
   .lbl2 { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; margin-bottom: 4px; }
   @media (max-width: 600px) { .form { grid-template-columns: 1fr; } .deals { grid-template-columns: 1fr; }
     table th:nth-child(3), table td:nth-child(3), table th:nth-child(4), table td:nth-child(4) { display: none; } }
@@ -242,6 +243,7 @@ function dealHtml(d) {
         <a class="linkbtn" href="/analyze?address=${encodeURIComponent(d.address)}" title="Run Analyze Address on it now — Email Agent is on that card">Make my own offer →</a>
         ${d.analysis_id && !analyzing ? `<a href="/analyze#${d.analysis_id}">Full analysis</a>` : ''}
         ${d.zillow_url ? `<a href="${esc(d.zillow_url)}" target="_blank" rel="noopener">Zillow</a>` : ''}
+        <button class="linkbtn del" type="button" onclick="deleteDeal(${d.id})">Delete</button>
         <span class="error" id="err-${d.id}"></span>
       </div>
     </article>`;
@@ -257,6 +259,25 @@ function watchHtml(d) {
     ${w.agent && w.agent.name ? `<div class="m">Listing agent: ${esc(w.agent.name)}${w.agent.email ? ' · ' + esc(w.agent.email) : ''}${w.agent.phone ? ' · ' + esc(w.agent.phone) : ''}</div>` : ''}
     ${w.active ? '<div class="m">Checked daily. You get an email if it comes back on the market, the price drops, or it sells / goes off market.</div>' : ''}
     ${hist ? `<details><summary>History</summary>${hist}</details>` : ''}</div>`;
+}
+
+async function deleteDeal(id) {
+  const d = deals[id];
+  if (!confirm(`Are you sure? This deletes ${d.address} completely — the card, its row in the Wholesaler Deals sheet and its numbers, comps and notes. It can't be undone.`)) return;
+  try {
+    const r = await fetch(`/api/wholesale/deals/${id}`, {method: 'DELETE'});
+    if (r.status === 401) { location.href = '/login'; return; }
+    const res = await r.json();
+    if (!r.ok) throw new Error(res.error || 'Could not delete');
+    delete deals[id];
+    order = order.filter(x => x !== id);
+    const el = document.querySelector(`.deal[data-id="${id}"]`);
+    if (el) el.remove();
+    const n = order.length;
+    $('status').innerHTML = $('status').innerHTML.replace(/^\d+ deals?/, `${n} deal${n === 1 ? '' : 's'}`);
+    if (!n) $('deals').innerHTML = '<div class="empty">No deals yet — add the first one above.</div>';
+    loadPeopleQuietly();
+  } catch (e) { alert(e.message); }
 }
 
 async function watchListing(id) {
