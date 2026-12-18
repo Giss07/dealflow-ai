@@ -64,8 +64,11 @@ class FakeSheet:
     def __init__(self):
         self.deals = {1: wd.DEAL_HEADER}
         self.people = []
+        self.formats = []
 
     def get(self, url, params=None):
+        if params and params.get("fields") == "sheets.properties(sheetId,title)":
+            return Resp({"sheets": [{"properties": {"sheetId": 7, "title": "Deals"}}, {"properties": {"sheetId": 8, "title": "Wholesalers"}}]})
         if "Deals!A1:A" in url:
             col = [self.deals[r][0] if r in self.deals else "" for r in range(1, max(self.deals) + 1)]
             return Resp({"values": [col]})
@@ -81,6 +84,8 @@ class FakeSheet:
         return Resp({})
 
     def post(self, url, json=None):
+        if url.endswith(":batchUpdate"):
+            self.formats = json["requests"]
         if "Wholesalers!A2:H:clear" in url:
             self.people = []
         return Resp({})
@@ -167,6 +172,11 @@ def test_page_and_flow():
           and row[h["Photos"]].startswith('=HYPERLINK("https://photos.example'), row[:8])
 
     r = client.post(f"/api/wholesale/deals/{d['id']}/status", json={"status": "Offer made"})
+    fmt = {r["repeatCell"]["range"]["startColumnIndex"]: r["repeatCell"]["cell"]["userEnteredFormat"]["numberFormat"]
+           for r in SHEET.formats if r["repeatCell"]["range"]["endColumnIndex"] - r["repeatCell"]["range"]["startColumnIndex"] == 1}
+    check("sheet: money columns get a whole-number format (never a leftover %)",
+          fmt.get(h["My Max Offer"], {}).get("pattern") == "#,##0" and fmt.get(h["Gap $"], {}).get("pattern") == "#,##0"
+          and h["Gap %"] not in fmt and all(r["repeatCell"]["range"]["sheetId"] == 7 for r in SHEET.formats), fmt)
     check("status change saved and in the sheet", r.status_code == 200 and SHEET.deals[2][h["Status"]] == "Offer made"
           and len(SHEET.deals) == 2)
     check("unknown status → 400", client.post(f"/api/wholesale/deals/{d['id']}/status", json={"status": "Maybe"}).status_code == 400)

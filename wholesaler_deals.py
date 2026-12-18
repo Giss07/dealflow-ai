@@ -335,6 +335,31 @@ def deal_row(deal, w):
     return row
 
 
+MONEY_COLUMNS = (["Asking Price", "Their ARV", "Their Rehab", "My ARV", "ARV Difference", "My Rehab", "Wholesale Fee",
+                  "My Max Offer", "Gap $", "Avg Comp Sold"]
+                 + [f"Comp {n} {f}" for n in range(1, MAX_COMPS + 1) for f in ("Sold", "Sqft")])
+_formatted = {"done": False}
+
+
+def _format_deal_columns(s, base):
+    """Whole-number format on the money / sqft columns and plain text on the
+    rest of the data area, so a column that moved (the layout changed) never
+    keeps an old format — e.g. a max offer shown as a percentage. Once per process."""
+    if _formatted["done"]:
+        return
+    meta = _check(s.get(base, params={"fields": "sheets.properties(sheetId,title)"}))
+    tab = next(p["properties"]["sheetId"] for p in meta["sheets"] if p["properties"]["title"] == "Deals")
+    rng = lambda c0, c1: {"sheetId": tab, "startRowIndex": 1, "startColumnIndex": c0, "endColumnIndex": c1}
+    reqs = [{"repeatCell": {"range": rng(0, len(DEAL_HEADER)), "cell": {"userEnteredFormat": {"numberFormat": {"type": "TEXT"}}},
+                            "fields": "userEnteredFormat.numberFormat"}}]
+    reqs += [{"repeatCell": {"range": rng(i, i + 1),
+                             "cell": {"userEnteredFormat": {"numberFormat": {"type": "NUMBER", "pattern": "#,##0"}}},
+                             "fields": "userEnteredFormat.numberFormat"}}
+             for i, h in enumerate(DEAL_HEADER) if h in MONEY_COLUMNS or h == "Deal #"]
+    _check(s.post(f"{base}:batchUpdate", json={"requests": reqs}))
+    _formatted["done"] = True
+
+
 def sync_sheet(deal_id):
     """Write the deal's row (found by Deal #, else appended) and refresh the Wholesalers tab."""
     from database import Wholesaler, WholesalerDeal, get_session
@@ -359,6 +384,7 @@ def sync_sheet(deal_id):
             at = max([i + 1 for i, v in enumerate(ids) if str(v).strip()] or [1]) + 1
         _check(s.put(f"{base}/values/Deals!A1", params={"valueInputOption": "RAW"},
                      json={"values": [DEAL_HEADER]}))                # keeps the header in step with the columns
+        _format_deal_columns(s, base)
         _check(s.put(f"{base}/values/Deals!A{at}", params={"valueInputOption": "USER_ENTERED"}, json={"values": [row]}))
         people = [[x["name"] or "", x["company"] or "", x["phone"] or "", x["email"] or "", x["deals"], x["good"], x["last"],
                    x["sources"]] for x in stats]
