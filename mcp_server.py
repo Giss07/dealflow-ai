@@ -496,6 +496,13 @@ def check_mls_status(address: str, zip_code: str):
         "days": data.get("daysOnZillow"),
         "url": ("https://www.zillow.com" + data["hdpUrl"]) if str(data.get("hdpUrl") or "").startswith("/")
                else (data.get("hdpUrl") or ""),
+        # Finer detail for watchers (Wholesaler Deals "Watch listing"): Zillow's own
+        # status and contingency, and the listing agent.
+        "home_status": home_status,
+        "contingent_type": data.get("contingentListingType"),
+        "agent_name": ((data.get("attributionInfo") or {}).get("agentName") or ""),
+        "agent_email": ((data.get("attributionInfo") or {}).get("agentEmail") or ""),
+        "agent_phone": ((data.get("attributionInfo") or {}).get("agentPhoneNumber") or ""),
     })
 
 

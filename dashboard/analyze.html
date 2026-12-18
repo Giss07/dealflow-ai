@@ -161,6 +161,14 @@ window.addEventListener('hashchange', () => {          // back / forward between
 
 (async () => {                       // #id reopens that analysis; otherwise the latest
   const m = location.hash.match(/^#(\d+)$/);
+  const ask = new URLSearchParams(location.search).get('address');
+  if (ask) {                         // "Make my own offer →" from Wholesaler Deals: analyze it now
+    history.replaceState(null, '', '/analyze');
+    $('query').value = ask;
+    await loadRecent();
+    $('analyze-form').requestSubmit();
+    return;
+  }
   await loadRecent();
   if (m) show(+m[1]);
   else {

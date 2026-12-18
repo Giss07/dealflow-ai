@@ -141,6 +141,9 @@ def wholesale_work(deal_id):
 
 @bp.route("/api/wholesale/deals/<int:deal_id>/status", methods=["POST"])
 def wholesale_status(deal_id):
+    """Status change. To Watching: save the listing's Zillow status, price and
+    today's date (wholesale_watch.start). Away from Watching: stop watching."""
+    import wholesale_watch
     status = (request.get_json(silent=True) or {}).get("status")
     if status not in wd.STATUSES:
         return jsonify({"error": "Unknown status"}), 400
@@ -149,9 +152,19 @@ def wholesale_status(deal_id):
         deal = db.get(WholesalerDeal, deal_id)
         if not deal:
             return jsonify({"error": "Not found"}), 404
+        was = deal.status
+        if status == wholesale_watch.WATCHING and was != status:
+            import agent_followup
+            wholesale_watch.start(deal, agent_followup.check_listing)
+        elif was == wholesale_watch.WATCHING and status != was:
+            wholesale_watch.stop(deal, f"status set to {status}")
         deal.status, deal.updated_at = status, datetime.utcnow()
         db.commit()
+        db.refresh(deal)
+        w = db.get(Wholesaler, deal.wholesaler_id)
+        a = db.get(AddressAnalysis, deal.analysis_id) if deal.analysis_id else None
+        out = _deal_json(deal, w, a.status if a else None)
     finally:
         db.close()
     wd.sync_sheet(deal_id)
-    return jsonify({"ok": True, "status": status})
+    return jsonify({"ok": True, "status": status, "deal": out})

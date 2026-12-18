@@ -261,10 +261,103 @@ def test_my_own_numbers():
     check("…then my numbers give a max offer and a tag", e["my_mao"] and e["tag"] in ("GOOD DEAL", "NEGOTIATE", "PASS"), e["tag"])
 
 
+def test_watch():
+    print("\n=== Watch listing ===")
+    import agent_followup
+    import wholesale_watch as ww
+    h = {k: i for i, k in enumerate(wd.DEAL_HEADER)}
+    S = lambda hs, ct=None: {"found": True, "home_status": hs, "contingent_type": ct}
+    check("status words", [ww.state_of(x) for x in (S("FOR_SALE"), S("FOR_SALE", "CONTINGENT"), S("FOR_SALE", "UNDER_CONTRACT"),
+                                                   S("PENDING"), S("RECENTLY_SOLD"), S("OFF_MARKET"), S("OTHER"))]
+          == ["for sale", "contingent", "under contract", "pending", "sold", "off market", "under contract"])
+    check("lookup error → None (try again tomorrow)", ww.state_of({"status": "error", "error": "x"}) is None)
+
+    LISTING = {"found": True, "status": "pending", "home_status": "PENDING", "price": 269900, "days": 894,
+               "url": "https://www.zillow.com/homedetails/mainsail/", "agent_name": "Chris Lawrence", "agent_email": "",
+               "agent_phone": "877-410-2037"}
+    agent_followup.check_listing = lambda a: dict(LISTING)
+    r = client.post("/api/wholesale/deals", json={"name": "Wendy Wholesale", "address": "26501 Mainsail Ln, Helendale, CA 92342",
+                                                 "asking": 265000, "mode": "manual"})
+    did = r.get_json()["id"]
+    check("Watching is a status; Closed – lost too", "Watching" in wd.STATUSES and "Closed – lost" in wd.STATUSES)
+    r = client.post(f"/api/wholesale/deals/{did}/status", json={"status": "Watching"})
+    d = r.get_json()["deal"]
+    check("Watch listing saves the Zillow status, list price and today's date",
+          r.status_code == 200 and d["status"] == "Watching" and d["watch"]["active"] and d["watch"]["status"] == "pending"
+          and d["watch"]["price"] == 269900 and d["watch"]["since"] == ww._today(), d["watch"])
+    check("card line: 'Watching since … · last checked … · pending · $269,900'",
+          d["watch"]["summary"].startswith("Watching since ") and d["watch"]["summary"].endswith("· pending · $269,900"), d["watch"]["summary"])
+    row = next(x for x in SHEET.deals.values() if x[0] == did)
+    check("sheet: Watch and Watch History columns", row[h["Watch"]].startswith("Watching since")
+          and "pending $269,900 (started watching)" in row[h["Watch History"]] and row[h["Status"]] == "Watching", row[h["Watch"]:h["Watch History"] + 1])
+
+    SENT = []
+    send = lambda deal, alert: SENT.append((deal.address, alert))
+    check("no change → no email", ww.run(send=send) == [("26501 Mainsail Ln, Helendale, CA 92342", None)] and SENT == [])
+    LISTING.update(home_status="FOR_SALE", status="for-sale", price=269900, days=896)
+    ww.run(send=send)
+    check("pending → for sale: 'Back on market – …'", len(SENT) == 1 and SENT[0][1]["subject"] == "Back on market – 26501 Mainsail Ln, Helendale, CA 92342"
+          and SENT[0][1]["old_status"] == "pending" and SENT[0][1]["new_status"] == "for sale", SENT[-1][1]["subject"] if SENT else None)
+    LISTING.update(price=255000)
+    ww.run(send=send)
+    check("price drop: 'Price drop – …' with old and new price", len(SENT) == 2 and SENT[1][1]["subject"].startswith("Price drop –")
+          and SENT[1][1]["old_price"] == 269900 and SENT[1][1]["new_price"] == 255000)
+    LISTING.update(price=260000)
+    ww.run(send=send)
+    check("price up → no email", len(SENT) == 2)
+    LISTING.update(home_status="FOR_SALE", contingent_type="CONTINGENT")
+    ww.run(send=send)
+    LISTING.update(contingent_type=None, price=249000)
+    ww.run(send=send)
+    check("contingent → for sale at a lower price: one email, 'Back on market' (mentions the drop)",
+          len(SENT) == 3 and SENT[2][1]["subject"].startswith("Back on market –") and SENT[2][1]["events"] == ["back on market", "price drop"])
+    import email_sender
+    got = []
+    email_sender.send_via_resend = lambda to, subj, html, plain=None, **kw: got.append((to, subj, html)) or (True, None)
+    ww.send_alert(_deal(did), SENT[2][1])
+    to, subj, body = got[-1]
+    check("email goes only to the owner", to == [ww.owner_email()] and "natalie" not in str(to).lower() and "christian" not in str(to).lower(), to)
+    for want in ("contingent → <b>for sale</b>", "$260,000 → <b>$249,000</b>", "Days on market", "Chris Lawrence",
+                 "no email on the listing", "https://www.zillow.com/homedetails/mainsail/", f"/wholesaler-deals#deal-{did}",
+                 "/analyze?address=26501%20Mainsail%20Ln"):
+        check(f"email has {want!r}", want in body, body[:300])
+    LISTING.update(home_status="RECENTLY_SOLD", status="sold", price=262000)
+    ww.run(send=send)
+    after = next(x for x in client.get("/api/wholesale/deals").get_json()["deals"] if x["id"] == did)
+    check("sold → 'Sold – …' email, watching stopped, status Closed – lost",
+          SENT[-1][1]["subject"].startswith("Sold –") and after["status"] == "Closed – lost" and not after["watch"]["active"], after["status"])
+    n = len(SENT)
+    ww.run(send=send)
+    check("not checked after that", len(SENT) == n)
+
+    client.post(f"/api/wholesale/deals/{did}/status", json={"status": "Watching"})
+    LISTING.update(home_status="FOR_SALE", status="for-sale", price=249000)
+    r = client.post(f"/api/wholesale/deals/{did}/status", json={"status": "Passed"})
+    check("leaving Watching stops the watch", not r.get_json()["deal"]["watch"]["active"])
+    page = client.get("/wholesaler-deals").get_data(as_text=True)
+    check("card has Watch listing and Make my own offer", "Watch listing" in page and "Make my own offer" in page and "/analyze?address=" in page)
+    check("Analyze Address runs an address passed from the card", "get('address')" in client.get("/analyze").get_data(as_text=True))
+    wsrc = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "worker.py")).read()
+    check("worker checks daily at 10 AM Pacific", 'at("17:00").do(run_wholesale_watch)' in wsrc and 'at("18:00").do(run_wholesale_watch)' in wsrc
+          and "hour != 10" in wsrc)
+
+
+def _deal(did):
+    from database import WholesalerDeal, get_session
+    db = get_session()
+    try:
+        d = db.get(WholesalerDeal, did)
+        db.expunge(d)
+        return d
+    finally:
+        db.close()
+
+
 if __name__ == "__main__":
     test_tags()
     test_page_and_flow()
     test_my_own_numbers()
+    test_watch()
     print(f"\n=== {'ALL PASS' if not FAILS else str(len(FAILS)) + ' FAILED: ' + ', '.join(FAILS)} ===")
     sys.stdout.flush()
     os._exit(1 if FAILS else 0)

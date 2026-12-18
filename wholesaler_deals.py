@@ -28,7 +28,7 @@ from datetime import datetime
 
 logger = logging.getLogger(__name__)
 
-STATUSES = ["New", "Analyzing", "Offer made", "Under contract", "Passed", "Closed"]
+STATUSES = ["New", "Analyzing", "Offer made", "Under contract", "Watching", "Passed", "Closed", "Closed – lost"]
 SOURCES = ["Facebook group", "SubTo student", "Text", "Email", "Other"]
 NEGOTIATE_MAX = 0.10                       # asking up to 10% over my max offer
 SHEET_TITLE = "Wholesaler Deals"
@@ -41,7 +41,7 @@ DEAL_HEADER = (["Deal #", "Date Received", "Wholesaler", "Company", "Phone", "Em
                 "Numbers", "My ARV", "ARV Difference", "My Rehab", "Wholesale Fee", "My Max Offer",
                 "Gap $", "Gap %", "Tag", "Status", "Comps From", "Avg Comp Sold"]
                + [f"Comp {n} {f}".replace(" Address", "") for n in range(1, MAX_COMPS + 1) for f in COMP_FIELDS]
-               + ["ARV Calculation", "Zillow"])
+               + ["Watch", "Watch History", "ARV Calculation", "Zillow"])
 WHOLESALER_HEADER = ["Name", "Company", "Phone", "Email", "Deals Sent", "Good Deals", "Last Deal", "Came From"]
 TABS = [("Deals", DEAL_HEADER), ("Wholesalers", WHOLESALER_HEADER)]
 
@@ -112,7 +112,18 @@ def compare(deal):
         "arv_set": e["arv_set"], "rehab_set": e["rehab_set"], "fee_set": e["fee_set"],
         "my_comps": e["comps"], "avg_comp_sold": e["avg_comp_sold"],
         "auto_priced": deal.my_mao is not None, "analysis_done": deal.result is not None,
+        "watch": _watch_json(deal),
     }
+
+
+def _watch_json(deal):
+    import wholesale_watch
+    w = work_of(deal).get("watch")
+    if not w:
+        return None
+    return {"active": bool(w.get("active")), "summary": wholesale_watch.summary(w), "status": w.get("status"),
+            "price": w.get("price"), "days": w.get("days"), "since": w.get("since"), "last_checked": w.get("last_checked"),
+            "agent": w.get("agent"), "zillow_url": w.get("zillow_url"), "history": w.get("history") or []}
 
 
 def _money_in(v, name, upper):
@@ -316,7 +327,10 @@ def deal_row(deal, w):
     for comp in (comps + [{}] * MAX_COMPS)[:MAX_COMPS]:
         row += [_link(comp.get("url"), (comp.get("address") or "").split(",")[0]) if comp else "",
                 rnd(comp.get("sold_price")), comp.get("sold_date") or "", rnd(comp.get("sqft"))]
-    row += [r.get("arv_explain") or r.get("unpriced_reason") or r.get("error") or "",
+    import wholesale_watch
+    watch = work_of(deal).get("watch")
+    row += [wholesale_watch.summary(watch), wholesale_watch.history_text(watch),
+            r.get("arv_explain") or r.get("unpriced_reason") or r.get("error") or "",
             _link(r.get("zillow_url"), "Zillow") if r.get("zillow_url") else ""]
     return row
 

@@ -23,8 +23,9 @@
   .form .save button { padding: 12px 22px; border: 0; border-radius: 10px; background: var(--blue); color: #fff; font-size: 16px; font-weight: 600; cursor: pointer; }
   .deals { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; }
   .deal { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
-  .deal.good { border-color: #166534; } .deal.neg { border-color: #854d0e; } .deal.pass { border-color: #7f1d1d; }
-  .tag.pass { background: #7f1d1d; color: #fca5a5; }
+  /* tone-* names: plain "pass" would pick up the Distressed Deals Pass-button style */
+  .deal.tone-good { border-color: #166534; } .deal.tone-neg { border-color: #854d0e; } .deal.tone-pass { border-color: #7f1d1d; }
+  .tag.tag-pass { background: #7f1d1d; color: #fca5a5; }
   .from { color: var(--muted); font-size: 13px; line-height: 1.4; }
   .from b { color: var(--text); font-weight: 600; }
   .due { color: #fca5a5; font-weight: 600; }
@@ -33,7 +34,7 @@
   .vs .k { color: var(--muted); font-size: 13px; }
   .vs .mine { font-weight: 700; }
   .gap { font-size: 15px; font-weight: 700; }
-  .gap.good { color: var(--green); } .gap.neg { color: var(--yellow); } .gap.pass { color: #fca5a5; }
+  .gap.tone-good { color: var(--green); } .gap.tone-neg { color: var(--yellow); } .gap.tone-pass { color: #fca5a5; }
   .comps { font-size: 12px; color: var(--muted); line-height: 1.5; }
   .comps a { color: #93c5fd; }
   .row2 { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 13px; }
@@ -52,7 +53,7 @@
   .form label.mode input { width: 18px; height: 18px; accent-color: var(--blue); }
   .form label.mode span { color: var(--muted); font-size: 13px; }
   .pill.auto { background: #1e3a8a; color: #bfdbfe; } .pill.manual { background: #713f12; color: var(--yellow); }
-  .vs input.num { width: 100%; max-width: 150px; font: 700 15px/1.2 inherit; padding: 5px 8px; border-radius: 8px;
+  .vs input.num { width: 100%; max-width: 150px; font-family: inherit; font-size: 15px; font-weight: 700; padding: 5px 8px; border-radius: 8px;
                   border: 1px solid var(--line); background: var(--bg); color: var(--text); font-variant-numeric: tabular-nums; }
   .vs input.num.set { border-color: #854d0e; }
   .vs .hint { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
@@ -66,9 +67,15 @@
   .linkbtn { background: none; border: 1px solid var(--line); color: #93c5fd; border-radius: 8px; padding: 5px 10px; font-size: 13px; cursor: pointer; }
   .field { display: flex; gap: 8px; align-items: center; }
   .field input { flex: 1; min-width: 0; font-size: 14px; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
-  .deal textarea.notes-box { width: 100%; min-height: 64px; font: 14px/1.4 inherit; padding: 8px 10px; border-radius: 8px;
+  .deal textarea.notes-box { width: 100%; min-height: 64px; font-family: inherit; font-size: 14px; line-height: 1.4; padding: 8px 10px; border-radius: 8px;
                              border: 1px solid var(--line); background: var(--bg); color: var(--text); }
   .saved { color: var(--muted); font-size: 12px; min-height: 16px; }
+  .watch { font-size: 13px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; line-height: 1.45; }
+  .watch.on { border-color: #1e3a8a; color: #bfdbfe; }
+  .watch .m { color: var(--muted); font-size: 12px; }
+  .watch details { margin-top: 4px; font-size: 12px; color: var(--muted); }
+  .watch summary { cursor: pointer; }
+  a.linkbtn { text-decoration: none; }
   .lbl2 { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; margin-bottom: 4px; }
   @media (max-width: 600px) { .form { grid-template-columns: 1fr; } .deals { grid-template-columns: 1fr; }
     table th:nth-child(3), table td:nth-child(3), table th:nth-child(4), table td:nth-child(4) { display: none; } }
@@ -137,7 +144,7 @@ function daysUntil(s) {
 }
 
 let deals = {}, order = [];
-const TAGS = {'GOOD DEAL': ['good', 'good'], 'NEGOTIATE': ['neg', 'offer'], 'PASS': ['pass', 'pass']};
+const TAGS = {'GOOD DEAL': ['tone-good', 'good'], 'NEGOTIATE': ['tone-neg', 'offer'], 'PASS': ['tone-pass', 'tag-pass']};
 const NEG_MAX = 0.10;
 
 // The numbers that count right now on a card: typed > saved > analysis (Auto mode).
@@ -195,7 +202,7 @@ function dealHtml(d) {
   const due = d.deadline ? `deadline ${shortDate(d.deadline)}${left != null ? (left < 0 ? ' (passed)' : left === 0 ? ' (today)' : ` (${left} day${left === 1 ? '' : 's'})`) : ''}` : '';
   const comps = d.my_comps || [];
   return `
-    <article class="deal ${tone}" data-id="${d.id}">
+    <article class="deal ${tone}" data-id="${d.id}" id="deal-${d.id}">
       <div class="head"><div><div class="addr">${esc(d.address.split(',')[0])}</div>
         <div class="city">${esc(d.address.split(',').slice(1).join(',').trim())}</div></div>
         <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end">
@@ -218,6 +225,7 @@ function dealHtml(d) {
       <div class="gap ${tone}"></div>
       ${d.arv_explain ? `<div class="arvcalc">Auto ARV: ${esc(d.arv_explain)}</div>` : ''}
       ${d.comps.length ? `<div class="comps">Auto comps: ${d.comps.map(c => `${c.url ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.address.split(',')[0])}</a>` : esc(c.address.split(',')[0])} ${money(c.sold_price)}`).join(' · ')}</div>` : ''}
+      ${watchHtml(d)}
       <div class="mycomps"><div class="lbl2">My comps (${comps.length}/5)</div>
         ${comps.map((c, k) => `<div class="c"><div>${c.url ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.address)}</a>` : esc(c.address)}
             <div class="m">${money(c.sold_price)}${c.sold_date ? ' · sold ' + esc(c.sold_date) : ''}${c.sqft ? ' · ' + Number(c.sqft).toLocaleString('en-US') + ' sqft' : ''}</div></div>
@@ -230,11 +238,31 @@ function dealHtml(d) {
         <textarea class="notes-box" oninput="noteTyped(${d.id}, this)">${esc(d.notes || '')}</textarea><div class="saved" id="saved-${d.id}"></div></div>
       <div class="row2">
         <select onchange="setStatus(${d.id}, this)" aria-label="Status">${STATUSES.map(s => `<option${s === d.status ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select>
+        ${d.status !== 'Watching' ? `<button class="linkbtn" type="button" onclick="watchListing(${d.id})">👁 Watch listing</button>` : ''}
+        <a class="linkbtn" href="/analyze?address=${encodeURIComponent(d.address)}" title="Run Analyze Address on it now — Email Agent is on that card">Make my own offer →</a>
         ${d.analysis_id && !analyzing ? `<a href="/analyze#${d.analysis_id}">Full analysis</a>` : ''}
         ${d.zillow_url ? `<a href="${esc(d.zillow_url)}" target="_blank" rel="noopener">Zillow</a>` : ''}
         <span class="error" id="err-${d.id}"></span>
       </div>
     </article>`;
+}
+
+// "Watching since 12/18 · last checked 12/18 · pending · $269,900" + history.
+function watchHtml(d) {
+  const w = d.watch;
+  if (!w) return '';
+  const hist = (w.history || []).slice().reverse().map(h =>
+    `<div>${esc(shortDate(h.date))} · ${esc(h.status || '')} · ${money(h.price)}${h.event ? ` · <b>${esc(h.event)}</b>` : ''}</div>`).join('');
+  return `<div class="watch${w.active ? ' on' : ''}">👁 ${esc(w.summary)}${w.days != null && w.active ? ` · ${w.days} days on market` : ''}
+    ${w.agent && w.agent.name ? `<div class="m">Listing agent: ${esc(w.agent.name)}${w.agent.email ? ' · ' + esc(w.agent.email) : ''}${w.agent.phone ? ' · ' + esc(w.agent.phone) : ''}</div>` : ''}
+    ${w.active ? '<div class="m">Checked daily. You get an email if it comes back on the market, the price drops, or it sells / goes off market.</div>' : ''}
+    ${hist ? `<details><summary>History</summary>${hist}</details>` : ''}</div>`;
+}
+
+async function watchListing(id) {
+  const sel = document.querySelector(`.deal[data-id="${id}"] select`);
+  if (sel) sel.value = 'Watching';
+  await setStatus(id, sel || {value: 'Watching'});
 }
 
 function renderCard(id) {
@@ -331,6 +359,8 @@ function render(data) {
     order = ids;
     $('deals').innerHTML = n ? data.deals.map(dealHtml).join('') : '<div class="empty">No deals yet — add the first one above.</div>';
     ids.forEach(refreshNumbers);
+    const m = location.hash.match(/^#deal-(\d+)$/);            // link from an alert email
+    if (m && $('deal-' + m[1])) $('deal-' + m[1]).scrollIntoView({block: 'start'});
   }
   if (!n) $('newdeal').open = true;
   $('people').innerHTML = peopleHtml(people);
@@ -383,10 +413,15 @@ $('deal-form').addEventListener('submit', async ev => {
 });
 
 async function setStatus(id, sel) {
+  const watching = sel.value === 'Watching';
+  if (watching) showErr(id, 'Checking the listing on Zillow…');
   try {
     const r = await fetch(`/api/wholesale/deals/${id}/status`, {method: 'POST', headers: {'Content-Type': 'application/json'},
                                                                  body: JSON.stringify({status: sel.value})});
-    if (!r.ok) throw new Error((await r.json()).error || 'Could not save');
+    if (r.status === 401) { location.href = '/login'; return; }
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'Could not save');
+    deals[id] = d.deal; renderCard(id); loadPeopleQuietly();
   } catch (e) { alert(e.message); load(); }
 }
 
