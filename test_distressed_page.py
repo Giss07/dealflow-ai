@@ -68,6 +68,9 @@ FIXTURE = {
 }
 next(l for l in FIXTURE["92703"] if l["address"].startswith("2 Near St"))["analysis"]["arv_explain"] = (
     "Median $645,000 + size adj $67,300 (170 sqft × $396) = $712,300 → capped at highest comp $648,000")
+next(l for l in FIXTURE["92703"] if l["address"].startswith("2 Near St"))["list_history"] = {
+    "original_price": 749000, "current_price": 700000, "listed_date": "2026-07-21", "drops": 3,
+    "drop_amount": 49000, "drop_pct": 49000 / 749000, "changes": []}
 next(l for l in FIXTURE["92703"] if l["address"].startswith("2 Near St"))["analysis"]["excluded_comps"] = [{
     "address": "530 W Rialto Ave, Rialto, CA 92376", "sold_price": 1_500_000, "sold_date": "2026-08-17",
     "sqft": 900, "price_per_sqft": 1666.7, "distance_mi": 0.41, "pool": False, "senior": False,
@@ -110,6 +113,10 @@ def test_page_and_validation():
           all(t in r.data for t in (b"GOOD DEAL", b"MAKE AN OFFER", b"LONG SHOT", "Couldn’t price".encode(),
                                     b"Not used in ARV")))
     check("dashboard links to it", b'href="/distressed"' in client.get("/").data)
+    check("filters: days on market, price drops, min drop %, sort",
+          all(t in r.data for t in (b'id="flt-dom"', b'<option value="120">120+</option>', b"Has price drop", b"2+ price drops",
+                                    b'id="flt-pct"', b"Longest on market", b"Biggest price drop")))
+    check("cards show the PRICE DROP badge and the market line", b"PRICE DROP" in r.data and b"days on market" in r.data)
     r = client.post("/api/distressed/search", json={"zips": "abc"})
     check("no ZIP → 400", r.status_code == 400)
     r = client.post("/api/distressed/search", json={"zips": "90001 90002 90003 90004 90005 90006"})
@@ -160,6 +167,9 @@ def test_search_flow():
           {"sold_price", "price_per_sqft", "distance_mi", "remodeled"} <= set(by["2 Near St"]["comps"][0]))
     check("city split from address", by["2 Near St"]["city"] == "Santa Ana", by["2 Near St"]["city"])
     check("the ARV calculation reaches the card", by["2 Near St"]["arv_explain"].startswith("Median $645,000 + size adj $67,300"))
+    check("price-drop history reaches the card", by["2 Near St"]["list_history"]["drops"] == 3
+          and by["1 Far St"]["list_history"] is None)
+    check("…and doesn't change the max offer or deal tag", by["2 Near St"]["mao"] == 630000 and by["2 Near St"]["deal_tag"] == "good")
     check("excluded comps reach the card with their reason",
           by["2 Near St"]["excluded_comps"][0]["reason"].startswith("Sold by public record"))
 

@@ -159,6 +159,9 @@ def card(zip_code, listing):
                             "url": c.get("url"), "listed_ppsf": c.get("listed_ppsf")}
                            for c in a.get("excluded_comps") or []],
         "sqft": listing.get("sqft"),
+        # Price cuts while on the market (listing_history.summarize); None for
+        # searches saved before 2026-12-30, which didn't keep the price history.
+        "list_history": listing.get("list_history"),
     }
     out["tracker_comps"] = default_tracker_comps(out)
     return out

@@ -325,6 +325,9 @@ def analyze_address(address: str):
     listing = _owin_format_listing(item, zip_code)
     listing.update({"price": item["price"], "home_status": status or "UNKNOWN", "for_sale": for_sale,
                     "distress_signals": []})
+    if for_sale:
+        import listing_history
+        listing["list_history"] = listing_history.summarize(detail, item["price"])
     try:
         listing["analysis"] = _analyze_distressed(item, detail, zip_code)
     except Exception as e:
@@ -440,6 +443,10 @@ def search_distressed(zip_code: str):
             entry = _owin_format_listing(item, zip_code)
             entry["distress_signals"] = signals
             entry["signal_count"] = len(signals)
+            # Original vs current list price and the price cuts, from the detail's
+            # priceHistory (already fetched above — no extra call).
+            import listing_history
+            entry["list_history"] = listing_history.summarize(detail if isinstance(detail, dict) else None, price)
             # Read-only analysis: comps, ARV, rehab, MAO. Never submits an offer.
             try:
                 entry["analysis"] = _analyze_distressed(item, detail if isinstance(detail, dict) else None, zip_code)

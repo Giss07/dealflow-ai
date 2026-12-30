@@ -226,6 +226,18 @@ async function stopFollowups(i) {
 }
 function closeEmail() { $('email-bg').classList.remove('open'); emailIdx = null; }
 
+// "163 days on market · listed 7/21 at $749,000 → now $699,000" (days for every
+// listing; the prices when the search kept the price history — new searches).
+function marketLine(c) {
+  const lh = c.list_history, bits = [];
+  if (c.days_on_market != null && !c.off_market) bits.push(`${c.days_on_market} days on market`);
+  if (lh && lh.original_price && lh.original_price !== lh.current_price) {
+    const d = String(lh.listed_date || '').match(/^\d{4}-(\d{2})-(\d{2})/);
+    bits.push(`listed ${d ? `${+d[1]}/${+d[2]} ` : ''}at ${money(lh.original_price)} → now ${money(lh.current_price)}`);
+  }
+  return bits.length ? `<div class="note">${bits.join(' · ')}</div>` : '';
+}
+
 // Zillow's homeStatus for a property that isn't for sale, in words.
 function offMarketLabel(s) {
   return ({RECENTLY_SOLD: 'Recently sold', SOLD: 'Sold', OFF_MARKET: 'Off-market', PENDING: 'Pending',
@@ -236,6 +248,8 @@ function cardHtml(c, i) {
   const v = view(c);
   const tags = [];
   if (c.price_drop) tags.push(`<span class="tag drop">PRICE DROPPED ${money(c.price_drop)}</span>`);
+  const lh = c.list_history;
+  if (lh && lh.drops > 0) tags.push(`<span class="tag drop">PRICE DROP −${money(lh.drop_amount)} (${(lh.drop_pct * 100).toFixed(1)}%) · ${lh.drops === 1 ? '1 drop' : lh.drops + ' drops'}</span>`);
   const DEAL = {good: ['good', 'GOOD DEAL'], offer: ['offer', 'MAKE AN OFFER'], long: ['gray', 'LONG SHOT']};
   if (v.check) tags.push(`<span class="tag check">${esc(v.check)}</span>`);
   else if (v.deal) tags.push(`<span class="tag ${DEAL[v.deal][0]}">${DEAL[v.deal][1]}</span>`);
@@ -275,6 +289,7 @@ function cardHtml(c, i) {
         </div>
         ${v.mao != null ? (below ? `<div class="below${tone}">${below}</div>` : '') : '<div class="below">No offer reaches 10% profit at these numbers</div>'}
         ${listNote}
+        ${marketLine(c)}
       </div>
       <div class="stats">
         ${editable('arv', 'ARV', v.arv, v.arvEdited)}

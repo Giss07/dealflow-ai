@@ -21,6 +21,17 @@
   </form>
   <p class="hint">Up to 5 ZIPs. Takes a few minutes per ZIP (about $0.40 each). Read-only — nothing is submitted.</p>
 
+  <div class="filters" id="filters">
+    <label>Days on market
+      <select id="flt-dom" onchange="filtersChanged()"><option value="0">Any</option><option value="60">60+</option><option value="90">90+</option><option value="120">120+</option></select></label>
+    <label>Price drops
+      <select id="flt-drops" onchange="filtersChanged()"><option value="0">Any</option><option value="1">Has price drop</option><option value="2">2+ price drops</option></select></label>
+    <label>Min total drop
+      <select id="flt-pct" onchange="filtersChanged()"><option value="0">Any</option><option value="5">5%+</option><option value="10">10%+</option><option value="15">15%+</option><option value="20">20%+</option></select></label>
+    <label>Sort
+      <select id="flt-sort" onchange="filtersChanged()"><option value="deal">Best deals first</option><option value="dom">Longest on market</option><option value="drop">Biggest price drop</option></select></label>
+  </div>
+  <div class="fltnote" id="flt-note"></div>
   <div class="status" id="status"></div>
   <div class="grid" id="cards"></div>
   <div id="bottom">
@@ -115,9 +126,54 @@ function render(data) {
 // Main list = properties not decided on yet. Priced ones as big cards (indices
 // into `cards` keep "See comps" working); the ones with no max offer, and the
 // sent / passed ones, collapse into one-line rows at the bottom.
+// ── Old listings / price drops: filter and sort the undecided cards (this
+// browser remembers the choices). Sent to tracker / Passed are left alone.
+const FLT_KEY = 'dd-filters';
+function filterValues() {
+  return {dom: +$('flt-dom').value, drops: +$('flt-drops').value, pct: +$('flt-pct').value, sort: $('flt-sort').value};
+}
+function loadFilters() {
+  try {
+    const f = JSON.parse(localStorage.getItem(FLT_KEY) || '{}');
+    for (const [k, id] of [['dom', 'flt-dom'], ['drops', 'flt-drops'], ['pct', 'flt-pct'], ['sort', 'flt-sort']])
+      if (f[k] != null && [...$(id).options].some(o => o.value === String(f[k]))) $(id).value = String(f[k]);
+  } catch (e) { /* private mode: defaults */ }
+}
+function filtersChanged() {
+  try { localStorage.setItem(FLT_KEY, JSON.stringify(filterValues())); } catch (e) {}
+  renderLists();
+}
+function resetFilters() {
+  $('flt-dom').value = '0'; $('flt-drops').value = '0'; $('flt-pct').value = '0'; $('flt-sort').value = 'deal';
+  filtersChanged();
+}
+function passesFilters(c, f) {
+  if (f.dom && !((c.days_on_market ?? -1) >= f.dom)) return false;
+  if (f.drops || f.pct) {
+    const lh = c.list_history;
+    if (!lh) return false;                               // price history unknown (search saved before 12/30)
+    if (f.drops && !(lh.drops >= f.drops)) return false;
+    if (f.pct && !(lh.drop_pct * 100 >= f.pct)) return false;
+  }
+  return true;
+}
+function sortOpen(list, sort) {
+  if (sort === 'dom') return list.sort(([a], [b]) => (b.days_on_market ?? -1) - (a.days_on_market ?? -1));
+  if (sort === 'drop') return list.sort(([a], [b]) => ((b.list_history || {}).drop_pct ?? -1) - ((a.list_history || {}).drop_pct ?? -1)
+                                                      || ((b.list_history || {}).drop_amount ?? 0) - ((a.list_history || {}).drop_amount ?? 0));
+  return list;                                            // the server's order: best deals first
+}
+
 function renderLists() {
   const all = cards.map((c, i) => [c, i]);
-  const open = all.filter(([c]) => !c.decision);
+  const f = filterValues();
+  const undecided = all.filter(([c]) => !c.decision);
+  const open = sortOpen(undecided.filter(([c]) => passesFilters(c, f)), f.sort);
+  const active = f.dom || f.drops || f.pct;
+  const noHistory = undecided.filter(([c]) => !c.list_history).length;
+  $('flt-note').innerHTML = !undecided.length ? '' : (active ? `Showing ${open.length} of ${undecided.length} · <button type="button" class="undo" onclick="resetFilters()">Reset filters</button>` : '')
+    + ((f.drops || f.pct || f.sort === 'drop') && noHistory
+       ? `<div>${noHistory === undecided.length ? 'This search' : noHistory + ' of these listings'} has no price history saved (searches from before 12/30 didn't keep it) — search the ZIP again to use the price-drop filters.</div>` : '');
   const priced = open.filter(([c]) => c.mao != null), unpriced = open.filter(([c]) => c.mao == null);
   const sent = all.filter(([c]) => c.decision === 'sent'), passed = all.filter(([c]) => c.decision === 'passed');
   $('cards').innerHTML = priced.length ? priced.map(([c, i]) => cardHtml(c, i)).join('')
@@ -216,6 +272,7 @@ $('search-form').addEventListener('submit', async ev => {
 
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closePass(); });
 
+loadFilters();
 (async () => {                                   // reopen the latest search on load
   try {
     const r = await fetch('/api/distressed/search/latest');

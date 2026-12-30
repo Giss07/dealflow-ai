@@ -58,6 +58,11 @@
   .urow .ur { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .urow a { color: #93c5fd; white-space: nowrap; }
   .urow.done { grid-template-columns: minmax(0, 2fr) auto minmax(0, 1.5fr) auto auto; }
+  .filters { display: flex; gap: 10px; flex-wrap: wrap; margin: 0 0 8px; }
+  .filters label { font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 3px; }
+  .filters select { font-size: 14px; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text); }
+  .fltnote { color: var(--muted); font-size: 13px; margin-bottom: 10px; }
+  .fltnote:empty { display: none; }
   .undo { color: #93c5fd; font-size: 13px; background: none; border: 0; padding: 0; cursor: pointer;
           text-decoration: underline; white-space: nowrap; }
   .tag.drop { background: #1e3a8a; color: #bfdbfe; }
