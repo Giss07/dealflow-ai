@@ -216,6 +216,17 @@ rep = run(s5, FakeSite({"042-777777": {"bid_open": "12/15/2026", "listing_period
 check("dry run: reports the warning, sends and writes nothing",
       rep[0]["action"] == "WARN" and SENT == [] and s5.writes == [] and len(s5.rows[0]) == 22, rep[0])
 
+s7 = FakeSheet([row("22 Fill St, X, CA 90001", "Pending", "042-131313", sent="12/03/2026"),
+                row("23 Gone Fill, X, CA 90001", "Pending", "042-141414")])
+s7site = FakeSite({"042-131313": {"bid_open": "12/31/2026", "listing_period": "Extended", "status": "", "list_price": "1"}})
+SENT.clear()
+rep = {e["case"]: e for e in hnr.run(fill_only=True, today=date(2026, 12, 30), sheet=s7, site=s7site, send=send, ledger={})}
+check("fill only: columns added, Bid Open Date filled (Extended → day after Sent Date)",
+      s7.rows[0][22:] == ["Bid Open Date", "No Response Alert", "Delisted Alert"] and s7.cell(2, "Bid Open Date") == "12/04/2026")
+check("fill only: no email, alert columns left empty, report says what would go out",
+      SENT == [] and s7.cell(2, "No Response Alert") == "" and s7.cell(3, "Delisted Alert") == ""
+      and rep["042-131313"]["action"] == "WARN" and rep["042-141414"]["action"] == "DELISTED")
+
 src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "worker.py")).read()
 check("worker runs it daily at 10 AM Pacific", 'at("17:00").do(run_hud_no_response)' in src and 'at("18:00").do(run_hud_no_response)' in src)
 

@@ -310,9 +310,11 @@ def email_html(item):
             f"The tracker's Status was not changed.</p>")
 
 
-def run(dry_run=False, today=None, sheet=None, site=None, send=None, ledger=None):
+def run(dry_run=False, today=None, sheet=None, site=None, send=None, ledger=None, fill_only=False):
     """One daily pass. dry_run: read the sheet and hudhomestore.gov, write and
-    send nothing. Returns a report: one entry per HUD row looked at."""
+    send nothing. fill_only: add the columns and fill Bid Open Date, but send
+    no email and leave No Response Alert / Delisted Alert empty (the report
+    still says what the next run would send). Returns one entry per HUD row."""
     import dealflow_updater as du
     from database import init_db
     init_db()
@@ -373,7 +375,7 @@ def run(dry_run=False, today=None, sheet=None, site=None, send=None, ledger=None
             else:
                 entry["action"] = "DELISTED"
                 subject = f"HUD Delisted – {address}"
-                if dry_run:
+                if dry_run or fill_only:
                     entry["detail"] += f"would send “{subject}” to {', '.join(recipients())}"
                 else:
                     ok, err = send(subject, delisted_html(entry))
@@ -411,7 +413,7 @@ def run(dry_run=False, today=None, sheet=None, site=None, send=None, ledger=None
             continue
         entry["action"] = "WARN"
         subject = f"HUD No Response – {address}"
-        if dry_run:
+        if dry_run or fill_only:
             entry["detail"] += f"would send “{subject}” to {', '.join(recipients())}"
             continue
         ok, err = send(subject, email_html(entry))
