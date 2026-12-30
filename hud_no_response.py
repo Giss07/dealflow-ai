@@ -5,10 +5,11 @@ For HUD rows of the offer tracker (a HUD Case # and Status Sent / Pending /
 Resubmit): once the bid has opened and a business day has passed with no
 counter or acceptance, email the owner, Christian and Natalie once per bid.
 
-  Bid Open Date      new column at the end. Filled from hudhomestore.gov (the
-                     search's "BIDS OPEN" for the row's HUD Case #) only while
-                     empty — never overwritten: on Extended listings the site's
-                     date moves forward every day.
+  Bid Open Date      new column at the end, filled only while empty — never
+                     overwritten. Exclusive listings: the search's "BIDS OPEN"
+                     for the row's HUD Case # on hudhomestore.gov. Extended
+                     listings (bids open daily; the site's date moves forward
+                     every day): the next business day after the row's Sent Date.
   No Response Alert  new column at the end: the date the warning went out.
   Resubmit           when a case's Status turns to Resubmit (the worker
                      remembers each case's last Status), both are cleared so
@@ -17,6 +18,12 @@ counter or acceptance, email the owner, Christian and Natalie once per bid.
 A response is: a counter or acceptance email for the case number in the
 Gmail scanner's ledger, a Counter Date, or an [ACCEPTED…] note on the row —
 on or after the bid open date.
+
+HUD Delisted (owner's rule, 12/30/2026): a watched row that is no longer
+listed on hudhomestore.gov and never got a counter or acceptance → one email
+"HUD Delisted – <address>" to the same people; the date goes in the new
+"Delisted Alert" column (once per property). Rows are looked up by HUD Case #;
+a HUD row (Lead Source HUD) with no case number is looked up by its address.
 
 Never changes Status; never touches Do Not Resubmit / Accepted / STP rows;
 rows are found by HUD Case # and every write is row-checked (row_guard).
@@ -36,6 +43,8 @@ PT = pytz.timezone("America/Los_Angeles")
 
 BOD = "Bid Open Date"
 NRA = "No Response Alert"
+DELISTED = "Delisted Alert"
+DELISTED_LINE = "This property is no longer on HUD Homestore — likely under contract with another buyer."
 WATCH_STATUSES = {"sent", "pending", "resubmit"}
 NEVER_TOUCH = {"do not resubmit", "accepted", "stp"}
 CASE_RE = re.compile(r"\b\d{3}-\d{6}\b")
@@ -134,9 +143,7 @@ class HudSite:
             time.sleep(gap)
         self.last = time.time()
 
-    def lookup(self, case):
-        """{'bid_open', 'listing_period', 'status', 'list_price'} or None when
-        the case isn't listed (sold / under contract / withdrawn)."""
+    def _search(self, text):
         if not self.token:
             self._wait()
             page = self.s.get(HUD_SEARCH, timeout=30)
@@ -146,14 +153,35 @@ class HudSite:
             self.token = m.group(1)
         self._wait()
         r = self.s.post(HUD_FILTER, headers={"RequestVerificationToken": self.token},
-                        data={"citystate": case, "zoom": "10", "isdefault": "0"}, timeout=30)
+                        data={"citystate": text, "zoom": "10", "isdefault": "0"}, timeout=30)
         r.raise_for_status()
-        hit = next((p for p in (r.json().get("searchresult") or [])
-                    if str(p.get("propertyCaseNumber", "")).startswith(case)), None)
-        if not hit:
+        return r.json().get("searchresult") or []
+
+    @staticmethod
+    def _info(hit):
+        return {"case": hit.get("propertyCaseNumber") or "", "bid_open": hit.get("bidOpenDate") or "",
+                "listing_period": hit.get("listingPeriod") or "", "status": hit.get("propertyStatus") or "",
+                "list_price": hit.get("listPrice")}
+
+    def lookup(self, case):
+        """{'case', 'bid_open', 'listing_period', 'status', 'list_price'} or None
+        when the case isn't listed (sold / under contract / withdrawn)."""
+        hit = next((p for p in self._search(case) if str(p.get("propertyCaseNumber", "")).startswith(case)), None)
+        return self._info(hit) if hit else None
+
+    def lookup_address(self, address):
+        """Same, for a HUD row with no case number: search the street address and
+        keep a listing with the same street (and ZIP when both have one)."""
+        import tracker_sheet as ts
+        street, z, _ = ts.address_key(address)
+        if len(street) < 6:
             return None
-        return {"bid_open": hit.get("bidOpenDate") or "", "listing_period": hit.get("listingPeriod") or "",
-                "status": hit.get("propertyStatus") or "", "list_price": hit.get("listPrice")}
+        for p in self._search(str(address).split(",")[0]):
+            s2, z2, _ = ts.address_key(f"{p.get('propertyAddress', '')}, {p.get('propertyCity', '')}, "
+                                       f"{p.get('propertyState', '')} {p.get('propertyZip', '')}")
+            if s2 == street and (not z or not z2 or z == z2):
+                return self._info(p)
+        return None
 
 
 # ── Responses ─────────────────────────────────────────────────────────
@@ -190,6 +218,41 @@ def responded(case, bid_open, record, ledger):
 
 # ── Per-case Status memory (for "turned to Resubmit") ─────────────────
 
+def responded_ever(case, record, ledger):
+    """Any counter or acceptance at all for this bid (the Delisted rule)."""
+    if case and ledger.get(case):
+        return "counter / acceptance email received"
+    if parse_date(record.get("Counter Date")) or str(record.get("Counter Price") or "").strip():
+        return "counter recorded"
+    if re.search(r"\[(?:LIKELY )?ACCEPTED", str(record.get("Notes") or "")):
+        return "acceptance noted"
+    return None
+
+
+def bid_open_for(hud, sent_text):
+    """Exclusive: the site's BIDS OPEN. Extended (bids open every business day,
+    the site's date moves daily): the next business day after Sent Date —
+    the site's date when the row has no Sent Date."""
+    sent = parse_date(sent_text)
+    if str(hud.get("listing_period") or "").lower().startswith("extended") and sent:
+        return next_business_day(sent), "Extended — next business day after Sent Date"
+    return parse_date(hud.get("bid_open")), f"{hud.get('listing_period') or 'listing'} — hudhomestore.gov BIDS OPEN"
+
+
+def delisted_html(item):
+    from html import escape as e
+    rows = [("Address", e(item["address"])), ("HUD Case #", e(item["case"] or "—")),
+            ("Bid amount", e(item["bid"] or "—")), ("Sent Date", e(item["sent"] or "—")),
+            ("Tracker status", e(item["status"]))]
+    table = "".join(f"<tr><td style='padding:4px 12px 4px 0;color:#555'>{k}</td><td style='padding:4px 0'>{v}</td></tr>"
+                    for k, v in rows)
+    return (f"<p><b>{e(item['address'])}</b><br>{e(DELISTED_LINE)}</p>"
+            f"<table style='border-collapse:collapse;font-size:14px'>{table}</table>"
+            f"<p><a href='{HUD_BID_RESULTS}'>HUD Bid Results</a></p>"
+            f"<p style='color:#777;font-size:12px'>DealFlow HUD Delisted alert — sent once per property. "
+            f"No counter or acceptance was received. The tracker's Status was not changed.</p>")
+
+
 def _load_states():
     from database import AppSetting, get_session
     db = get_session()
@@ -215,12 +278,12 @@ def _save_states(states):
 # ── The daily run ─────────────────────────────────────────────────────
 
 def ensure_columns(sheet):
-    """Add 'Bid Open Date' and 'No Response Alert' after the last header (no
-    existing column moves). → header list."""
+    """Add 'Bid Open Date', 'No Response Alert' and 'Delisted Alert' after the
+    last header (no existing column moves). → header list."""
     headers = sheet.row_values(1)
     while headers and not str(headers[-1]).strip():
         headers.pop()
-    for name in (BOD, NRA):
+    for name in (BOD, NRA, DELISTED):
         if name not in headers:
             col = len(headers) + 1
             if sheet.col_count < col:
@@ -262,46 +325,76 @@ def run(dry_run=False, today=None, sheet=None, site=None, send=None, ledger=None
         send = lambda subject, html: send_via_resend(recipients(), subject, html)
 
     headers = sheet.row_values(1) if dry_run else ensure_columns(sheet)
-    has_cols = BOD in headers and NRA in headers
     col = {h: i + 1 for i, h in enumerate(headers)}
+    has = lambda name: name in col
     records = sheet.get_all_records()
     states, new_states = _load_states(), {}
     report = []
     for i, rec in enumerate(records):
         row = i + 2
         case = case_of(rec.get("HUD Case #"))
-        if not case:
+        address = str(rec.get("Address") or "").strip()
+        is_hud = str(rec.get("Lead Source") or "").strip().upper() == "HUD"
+        if not case and not (is_hud and address):
             continue
         status = norm_status(rec.get(STATUS_COL))
-        new_states[case] = status
+        if case:
+            new_states[case] = status
         if status in NEVER_TOUCH or status not in WATCH_STATUSES:
             continue
-        entry = {"row": row, "address": str(rec.get("Address") or "").strip(), "case": case,
+        entry = {"row": row, "address": address, "case": case or "",
                  "status": str(rec.get(STATUS_COL) or "").strip(), "bid": str(rec.get("Purchase Contract Price") or "").strip(),
-                 "bid_open": None, "action": None, "detail": ""}
+                 "sent": str(rec.get("Sent Date") or "").strip(), "bid_open": None, "action": None, "detail": "",
+                 "delisted": None, "matched_by": "HUD Case #" if case else "address"}
         report.append(entry)
-        bod_text = str(rec.get(BOD) or "").strip() if has_cols else ""
-        nra_text = str(rec.get(NRA) or "").strip() if has_cols else ""
+        cell = lambda name: str(rec.get(name) or "").strip() if has(name) else ""
+        bod_text, nra_text, del_text = cell(BOD), cell(NRA), cell(DELISTED)
         # A new bid: Status turned to Resubmit since the last run → clear both so they refill.
-        if status == "resubmit" and states.get(case) not in (None, "resubmit") and (bod_text or nra_text):
+        if case and status == "resubmit" and states.get(case) not in (None, "resubmit") and (bod_text or nra_text):
             if not dry_run:
                 sheet.update_cell(row, col[BOD], "")
                 sheet.update_cell(row, col[NRA], "")
             entry["detail"] += "resubmitted — dates cleared for the new bid; "
             bod_text = nra_text = ""
+        try:
+            hud = site.lookup(case) if case else site.lookup_address(address)
+        except Exception as e:
+            entry["action"], entry["detail"] = "skipped", entry["detail"] + f"hudhomestore.gov lookup failed: {e}"
+            continue
+
+        # ── No longer listed: the Delisted alert (once per property) ──
+        if not hud:
+            entry["delisted"] = "already sent " + del_text if del_text else None
+            why = responded_ever(case, rec, ledger)
+            if del_text:
+                entry["action"], entry["detail"] = "delisted, already told", entry["detail"] + f"Delisted Alert sent {del_text}"
+            elif why:
+                entry["action"], entry["detail"] = "delisted, answered", entry["detail"] + f"not on hudhomestore.gov, but {why}"
+            else:
+                entry["action"] = "DELISTED"
+                subject = f"HUD Delisted – {address}"
+                if dry_run:
+                    entry["detail"] += f"would send “{subject}” to {', '.join(recipients())}"
+                else:
+                    ok, err = send(subject, delisted_html(entry))
+                    if ok and has(DELISTED):
+                        sheet.update_cell(row, col[DELISTED], today.strftime("%m/%d/%Y"))
+                    entry["detail"] += f"Delisted alert {'sent' if ok else 'FAILED: ' + str(err)}"
+                    logger.info(f"[HUD_DELISTED] {case or address}: alert {'sent' if ok else 'failed'}")
+            continue
+        if not case:                               # still listed, no case number: nothing more to do by address
+            entry["action"], entry["detail"] = "listed", entry["detail"] + f"listed on hudhomestore.gov as {hud['case']} — add the HUD Case # to the row"
+            continue
+
+        # ── Still listed: the No Response warning ──
         bid_open = parse_date(bod_text)
         if not bid_open:
-            try:
-                hud = site.lookup(case)
-            except Exception as e:
-                entry["action"], entry["detail"] = "skipped", entry["detail"] + f"hudhomestore.gov lookup failed: {e}"
+            bid_open, how = bid_open_for(hud, entry["sent"])
+            if not bid_open:
+                entry["action"], entry["detail"] = "waiting", entry["detail"] + "no bid open date on hudhomestore.gov"
                 continue
-            if not hud or not parse_date(hud["bid_open"]):
-                entry["action"], entry["detail"] = "waiting", entry["detail"] + "not listed on hudhomestore.gov — no bid open date"
-                continue
-            bid_open = parse_date(hud["bid_open"])
-            entry["detail"] += f"bid open date {bid_open:%m/%d/%Y} from hudhomestore.gov ({hud['listing_period']}); "
-            if not dry_run and has_cols:
+            entry["detail"] += f"bid open date {bid_open:%m/%d/%Y} ({how}); "
+            if not dry_run and has(BOD):
                 sheet.update_cell(row, col[BOD], bid_open.strftime("%m/%d/%Y"))
         entry["bid_open"] = bid_open
         entry["days"] = (today - bid_open).days
@@ -317,17 +410,18 @@ def run(dry_run=False, today=None, sheet=None, site=None, send=None, ledger=None
             entry["action"], entry["detail"] = "answered", entry["detail"] + why
             continue
         entry["action"] = "WARN"
-        subject = f"HUD No Response – {entry['address']}"
+        subject = f"HUD No Response – {address}"
         if dry_run:
             entry["detail"] += f"would send “{subject}” to {', '.join(recipients())}"
             continue
         ok, err = send(subject, email_html(entry))
-        if ok and has_cols:
+        if ok and has(NRA):
             sheet.update_cell(row, col[NRA], today.strftime("%m/%d/%Y"))
         entry["detail"] += f"warning {'sent' if ok else 'FAILED: ' + str(err)}"
-        logger.info(f"[HUD_NO_RESPONSE] {case} {entry['address']}: warning {'sent' if ok else 'failed'}")
+        logger.info(f"[HUD_NO_RESPONSE] {case} {address}: warning {'sent' if ok else 'failed'}")
     if not dry_run:
         _save_states({**states, **new_states})
     logger.info(f"[HUD_NO_RESPONSE_DONE] {len(report)} HUD row(s); "
-                f"{sum(1 for e in report if e['action'] == 'WARN')} warning(s){' (dry run)' if dry_run else ''}")
+                f"{sum(1 for e in report if e['action'] == 'WARN')} no-response, "
+                f"{sum(1 for e in report if e['action'] == 'DELISTED')} delisted{' (dry run)' if dry_run else ''}")
     return report

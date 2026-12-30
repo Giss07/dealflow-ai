@@ -33,9 +33,9 @@ HEAD = ["Date Entered", "Lead Source", "Address", "ARV", "Purchase Contract Pric
         "ARV Support", "Photos", "Alert Sent", "HUD Case #", "Revised Max"]
 
 
-def row(addr, status, case, bid="250,000", counter_date="", notes=""):
+def row(addr, status, case, bid="250,000", counter_date="", notes="", sent="", lead="HUD"):
     r = [""] * len(HEAD)
-    r[2], r[4], r[10], r[12], r[13], r[20] = addr, bid, status, counter_date, notes, case
+    r[1], r[2], r[4], r[9], r[10], r[12], r[13], r[20] = lead, addr, bid, sent, status, counter_date, notes, case
     return r
 
 
@@ -67,12 +67,16 @@ class FakeSheet:
 
 
 class FakeSite:
-    def __init__(self, data):
-        self.data, self.calls = dict(data), []
+    def __init__(self, data, by_address=None):
+        self.data, self.calls, self.by_address = dict(data), [], dict(by_address or {})
 
     def lookup(self, case):
         self.calls.append(case)
         return self.data.get(case)
+
+    def lookup_address(self, address):
+        self.calls.append(address)
+        return self.by_address.get(address.split(",")[0])
 
 
 SENT = []
@@ -100,36 +104,44 @@ check("July 4 2027 is a Sunday → observed Mon 7/5", not hnr.is_business_day(da
 
 print("\n=== Columns, Bid Open Date ===")
 sheet = FakeSheet([
-    row("1 Sent St, Stockton, CA 95205", "Sent", "049-190491"),
+    row("1 Sent St, Stockton, CA 95205", "Sent", "049-190491", sent="12/29/2026"),
     row("2 Pending Way, Corning, CA 96021", "Pending ", "043-806616"),
     row("3 Resub Rd, Fresno, CA 93702", "Resubmit", "045-111111"),
     row("4 Gone Ln, Oakland, CA 94605", "Pending", "198-083841"),            # not listed on HUD any more
-    row("5 Reo Ct, Carmichael, CA 95608", "Sent", "REO Id : L26003P"),        # not a HUD case number
+    row("5 Reo Ct, Carmichael, CA 95608", "Sent", "REO Id : L26003P", lead="REO"),   # not a HUD case number
     row("6 Counter Ave, X, CA 90001", "Counter", "041-000001"),
     row("7 Accepted Blvd, X, CA 90001", "Accepted ", "041-000002"),
     row("8 Stp St, X, CA 90001", "STP", "041-000003"),
     row("9 Dnr Dr, X, CA 90001", "Do Not Resubmit", "041-000004"),
-    row("10 NoCase St, X, CA 90001", "Sent", ""),
+    row("10 NoCase St, X, CA 90001", "Sent", "", lead="Other"),
 ])
 site = FakeSite({"049-190491": {"bid_open": "12/31/2026", "listing_period": "Extended", "status": "", "list_price": "265000"},
                  "043-806616": {"bid_open": "12/22/2026", "listing_period": "Exclusive", "status": "", "list_price": "238500"},
                  "045-111111": {"bid_open": "12/28/2026", "listing_period": "Extended", "status": "", "list_price": "1"}})
 rep = run(sheet, site, date(2026, 12, 30))
 h = sheet.rows[0]
-check("two new columns at the end; nothing moved", h[:22] == HEAD and h[22:] == ["Bid Open Date", "No Response Alert"], h[20:])
+check("three new columns at the end; nothing moved",
+      h[:22] == HEAD and h[22:] == ["Bid Open Date", "No Response Alert", "Delisted Alert"], h[20:])
 check("only HUD cases with Status Sent / Pending / Resubmit are looked at",
       sorted(e["case"] for e in rep) == ["043-806616", "045-111111", "049-190491", "198-083841"], [e["case"] for e in rep])
 check("Counter / Accepted / STP / Do Not Resubmit / REO / no case: never looked up or written",
       not set(site.calls) & {"041-000001", "041-000002", "041-000003", "041-000004"}
       and all(r in (1, 2, 3, 4, 5) for r, c, v in sheet.writes), sheet.writes)
-check("Bid Open Date filled from hudhomestore.gov", sheet.cell(2, "Bid Open Date") == "12/31/2026"
-      and sheet.cell(3, "Bid Open Date") == "12/22/2026")
-check("not listed any more → waiting, nothing written", next(e for e in rep if e["case"] == "198-083841")["action"] == "waiting"
-      and sheet.cell(5, "Bid Open Date") == "")
+check("Extended listing: Bid Open Date = next business day after Sent Date (12/29 → 12/30), not the site's moving date",
+      sheet.cell(2, "Bid Open Date") == "12/30/2026", sheet.cell(2, "Bid Open Date"))
+check("Exclusive listing: the site's BIDS OPEN date", sheet.cell(3, "Bid Open Date") == "12/22/2026")
+check("Extended with no Sent Date → the site's date", sheet.cell(4, "Bid Open Date") == "12/28/2026")
+gone = next(e for e in rep if e["case"] == "198-083841")
+check("not listed any more, never answered → HUD Delisted alert", gone["action"] == "DELISTED"
+      and any(s[0] == "HUD Delisted – 4 Gone Ln, Oakland, CA 94605" for s in SENT) and sheet.cell(5, "Delisted Alert") == "12/30/2026"
+      and sheet.cell(5, "Bid Open Date") == "", gone)
+dl = next(s for s in SENT if s[0].startswith("HUD Delisted"))[1]
+for want in ("4 Gone Ln", "198-083841", "250,000", "This property is no longer on HUD Homestore — likely under contract with another buyer."):
+    check(f"delisted email has {want!r}", want in dl)
 check("Status is never written", not any(c == STATUS_COL for r, c, v in sheet.writes))
 check("12/22 opened (Exclusive), no response by 12/30 → warning", next(e for e in rep if e["case"] == "043-806616")["action"] == "WARN"
-      and len(SENT) == 2 and SENT[0][0] in ("HUD No Response – 2 Pending Way, Corning, CA 96021", "HUD No Response – 3 Resub Rd, Fresno, CA 93702"),
-      [s[0] for s in SENT])
+      and sorted(s[0] for s in SENT) == ["HUD Delisted – 4 Gone Ln, Oakland, CA 94605", "HUD No Response – 2 Pending Way, Corning, CA 96021",
+                                         "HUD No Response – 3 Resub Rd, Fresno, CA 93702"], [s[0] for s in SENT])
 w = next(s for s in SENT if "2 Pending Way" in s[0])[1]
 for want in ("2 Pending Way", "043-806616", "250,000", "12/22/2026", "8 days ago", "propertydetails?caseNumber=043-806616",
              "hudhomestore.gov/bidresults"):
@@ -137,15 +149,14 @@ for want in ("2 Pending Way", "043-806616", "250,000", "12/22/2026", "8 days ago
 check("goes to me, Christian and Natalie", hnr.recipients() == ["gescobarrei@gmail.com", "christian@unmatchedoffers.com",
                                                                 "natalietheinvestor@gmail.com"], hnr.recipients())
 check("No Response Alert = today", sheet.cell(3, "No Response Alert") == "12/30/2026")
-check("12/31 not opened yet → waiting, due Mon 1/4/2027", "due 01/04/2027" in next(e for e in rep if e["case"] == "049-190491")["detail"])
+check("opened 12/30 → waiting, warning due Thu 12/31", "due 12/31/2026" in next(e for e in rep if e["case"] == "049-190491")["detail"])
 
 print("\n=== Next days ===")
 SENT.clear()
 site.data["049-190491"]["bid_open"] = "01/05/2027"          # Extended: the site's date moves forward daily
-run(sheet, site, date(2026, 12, 31))
-check("Bid Open Date never overwritten", sheet.cell(2, "Bid Open Date") == "12/31/2026" and "049-190491" not in site.calls[-3:])
-check("one warning per bid: no repeat the next day", not any("2 Pending Way" in s[0] for s in SENT))
-rep = run(sheet, site, date(2027, 1, 4), ledger={"049-190491": [date(2027, 1, 2)]})
+rep = run(sheet, site, date(2026, 12, 31), ledger={"049-190491": [date(2026, 12, 31)]})
+check("Bid Open Date never overwritten", sheet.cell(2, "Bid Open Date") == "12/30/2026")
+check("one warning per bid / one delisted alert per property: no repeats the next day", SENT == [], [s[0] for s in SENT])
 check("a counter / acceptance email since bids opened → no warning",
       next(e for e in rep if e["case"] == "049-190491")["action"] == "answered")
 
@@ -159,6 +170,25 @@ rep = {e["case"]: e for e in run(s2, s2site, date(2026, 12, 30))}
 check("a Counter Date since bids opened counts as a response", rep["042-222222"]["action"] == "answered")
 check("an [ACCEPTED] note since bids opened counts", rep["042-333333"]["action"] == "answered")
 check("an older counter (before this bid) doesn't", rep["042-444444"]["action"] == "WARN" and len(SENT) == 1)
+
+print("\n=== Delisted: answered rows, address fallback ===")
+s6 = FakeSheet([row("17 Countered Ct, X, CA 90001", "Pending", "042-888888", counter_date="10/01/2026"),
+                row("18 NoCase Way, Modesto, CA 95351", "Pending", "", sent="11/20/2026"),
+                row("19 NoCase Listed, Fresno, CA 93702", "Sent", ""),
+                row("20 Not Hud St, X, CA 90001", "Pending", "", lead="Other"),
+                row("21 Dnr Gone, X, CA 90001", "Do Not Resubmit", "042-999999")])
+s6site = FakeSite({}, by_address={"19 NoCase Listed": {"case": "045-121212", "bid_open": "12/31/2026", "listing_period": "Extended",
+                                                       "status": "", "list_price": "1"}})
+SENT.clear()
+rep = {e["address"]: e for e in run(s6, s6site, date(2026, 12, 30))}
+check("delisted but it got a counter → no Delisted alert", rep["17 Countered Ct, X, CA 90001"]["action"] == "delisted, answered")
+check("HUD row with no case number: matched by address → Delisted alert",
+      rep["18 NoCase Way, Modesto, CA 95351"]["action"] == "DELISTED" and rep["18 NoCase Way, Modesto, CA 95351"]["matched_by"] == "address"
+      and [s[0] for s in SENT] == ["HUD Delisted – 18 NoCase Way, Modesto, CA 95351"], [s[0] for s in SENT])
+check("…the email says Sent Date and '—' for the case #", "11/20/2026" in SENT[0][1] and "—" in SENT[0][1])
+check("no case, still listed → tells you the case number to add", "045-121212" in rep["19 NoCase Listed, Fresno, CA 93702"]["detail"])
+check("non-HUD row without a case number is ignored", "20 Not Hud St, X, CA 90001" not in rep)
+check("Do Not Resubmit never looked up", "042-999999" not in s6site.calls)
 
 print("\n=== Resubmit, failures, dry run ===")
 s3 = FakeSheet([row("14 Again St, X, CA 90001", "Pending", "042-555555")])
