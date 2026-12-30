@@ -1078,6 +1078,21 @@ def run_wholesale_watch():
         logger.error(f"[WHOLESALE_WATCH] run failed: {e}", exc_info=True)
 
 
+def run_hud_no_response():
+    """Daily 10 AM Pacific: HUD No-Response Warning (hud_no_response.py). Fills
+    each HUD row's Bid Open Date from hudhomestore.gov (only while empty) and
+    emails the owner, Christian and Natalie once per bid when no counter or
+    acceptance came 1+ business day after bids opened. Never changes Status.
+    DST gate: Pacific hour == 10 (registered at 17:00 and 18:00 UTC)."""
+    if datetime.now(PST).hour != 10:
+        return
+    try:
+        import hud_no_response
+        hud_no_response.run()
+    except Exception as e:
+        logger.error(f"[HUD_NO_RESPONSE] run failed: {e}", exc_info=True)
+
+
 def select_due_properties():
     """Decide which PreForeclosure IDs to scan today, by tier.
 
@@ -1487,6 +1502,11 @@ if __name__ == "__main__":
     schedule.every().day.at("17:00").do(run_wholesale_watch)   # 10AM PDT
     schedule.every().day.at("18:00").do(run_wholesale_watch)   # 10AM PST
 
+    # HUD No-Response Warning — daily 10 AM Pacific (PDT / PST offsets; the
+    # hour==10 gate inside keeps it to one run a day).
+    schedule.every().day.at("17:00").do(run_hud_no_response)   # 10AM PDT
+    schedule.every().day.at("18:00").do(run_hud_no_response)   # 10AM PST
+
     # Photo folder auto-sync — every 15 min, creates/links Drive folders for new sheet rows
     schedule.every(15).minutes.do(run_photo_sync)
 
@@ -1500,6 +1520,7 @@ if __name__ == "__main__":
     logger.info("  - 8 AM Pacific daily (DST-aware, 15:00 or 16:00 UTC): Full updater")
     logger.info("  - 15:00 UTC daily: check_upcoming_auctions notification digest")
     logger.info("  - Every 15 min: photo folder auto-sync for new sheet rows")
+    logger.info("  - Daily 10 AM PT: HUD No-Response Warning")
     logger.info("  - Daily 10 AM PT: Wholesaler Deals watch-listing checks")
     logger.info(f"  - Every 15 min: direct-offer follow-ups ({'ON' if os.getenv('GMAIL_OAUTH_JSON') else 'OFF — Gmail not connected'})")
     logger.info(f"  - Agent follow-up reminders: {'ENABLED daily 9 AM PT' if followups_on else 'OFF (AGENT_FOLLOWUP_ENABLED=false)'}")
