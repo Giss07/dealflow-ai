@@ -1093,6 +1093,20 @@ def run_hud_no_response():
         logger.error(f"[HUD_NO_RESPONSE] run failed: {e}", exc_info=True)
 
 
+def run_hud_investor_alert():
+    """Daily 8 AM Pacific: HUD Now Open to Investors (hud_investor_alert.py) —
+    one summary email to the owner only, when California HUD listings become
+    Extended / All Bidders. Read-only on hudhomestore.gov and the tracker.
+    DST gate: Pacific hour == 8 (registered at 15:00 and 16:00 UTC)."""
+    if datetime.now(PST).hour != 8:
+        return
+    try:
+        import hud_investor_alert
+        hud_investor_alert.run()
+    except Exception as e:
+        logger.error(f"[HUD_INVESTOR] run failed: {e}", exc_info=True)
+
+
 def select_due_properties():
     """Decide which PreForeclosure IDs to scan today, by tier.
 
@@ -1507,6 +1521,11 @@ if __name__ == "__main__":
     schedule.every().day.at("17:00").do(run_hud_no_response)   # 10AM PDT
     schedule.every().day.at("18:00").do(run_hud_no_response)   # 10AM PST
 
+    # HUD Now Open to Investors — daily 8 AM Pacific (PDT / PST offsets; the
+    # hour==8 gate inside keeps it to one run a day). Owner only.
+    schedule.every().day.at("15:00").do(run_hud_investor_alert)   # 8AM PDT
+    schedule.every().day.at("16:00").do(run_hud_investor_alert)   # 8AM PST
+
     # Photo folder auto-sync — every 15 min, creates/links Drive folders for new sheet rows
     schedule.every(15).minutes.do(run_photo_sync)
 
@@ -1520,6 +1539,7 @@ if __name__ == "__main__":
     logger.info("  - 8 AM Pacific daily (DST-aware, 15:00 or 16:00 UTC): Full updater")
     logger.info("  - 15:00 UTC daily: check_upcoming_auctions notification digest")
     logger.info("  - Every 15 min: photo folder auto-sync for new sheet rows")
+    logger.info("  - Daily 8 AM PT: HUD Now Open to Investors (owner only)")
     logger.info("  - Daily 10 AM PT: HUD No-Response Warning")
     logger.info("  - Daily 10 AM PT: Wholesaler Deals watch-listing checks")
     logger.info(f"  - Every 15 min: direct-offer follow-ups ({'ON' if os.getenv('GMAIL_OAUTH_JSON') else 'OFF — Gmail not connected'})")
