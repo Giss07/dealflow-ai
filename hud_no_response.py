@@ -249,8 +249,7 @@ def delisted_html(item):
     return (f"<p><b>{e(item['address'])}</b><br>{e(DELISTED_LINE)}</p>"
             f"<table style='border-collapse:collapse;font-size:14px'>{table}</table>"
             f"<p><a href='{HUD_BID_RESULTS}'>HUD Bid Results</a></p>"
-            f"<p style='color:#777;font-size:12px'>DealFlow HUD Delisted alert — sent once per property. "
-            f"No counter or acceptance was received. The tracker's Status was not changed.</p>")
+            f"<p style='color:#777;font-size:12px'>No counter or acceptance was received.</p>")
 
 
 def _load_states():
@@ -306,8 +305,7 @@ def email_html(item):
             f"<table style='border-collapse:collapse;font-size:14px'>{table}</table>"
             f"<p><a href='{e(HUD_LISTING.format(case=item['case']))}'>HUD listing</a> · "
             f"<a href='{HUD_BID_RESULTS}'>HUD Bid Results</a></p>"
-            f"<p style='color:#777;font-size:12px'>DealFlow HUD No-Response Warning — sent once per bid. "
-            f"The tracker's Status was not changed.</p>")
+            f"<p style='color:#777;font-size:12px'>No counter or acceptance was received.</p>")
 
 
 def run(dry_run=False, today=None, sheet=None, site=None, send=None, ledger=None, fill_only=False):
