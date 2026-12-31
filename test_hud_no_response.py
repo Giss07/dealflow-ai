@@ -91,8 +91,15 @@ send.ok = True
 STATUS_COL = HEAD.index("Status (/Accepted/Rejected/Counter)") + 1
 
 
+ZILLOW = {"4 Gone Ln": {"found": True, "status": "pending", "home_status": "PENDING"}}
+
+
+def fake_zillow(address):
+    return ZILLOW.get(address.split(",")[0], {"found": True, "status": "for-sale", "home_status": "FOR_SALE"})
+
+
 def run(sheet, site, today, ledger=None, dry=False):
-    return hnr.run(dry_run=dry, today=today, sheet=sheet, site=site, send=send, ledger=ledger or {})
+    return hnr.run(dry_run=dry, today=today, sheet=sheet, site=site, send=send, ledger=ledger or {}, zillow=fake_zillow)
 
 
 print("\n=== Business days ===")
@@ -136,16 +143,24 @@ check("not listed any more, never answered → HUD Delisted alert", gone["action
       and any(s[0] == "HUD Delisted – 4 Gone Ln, Oakland, CA 94605" for s in SENT) and sheet.cell(5, "Delisted Alert") == "12/30/2026"
       and sheet.cell(5, "Bid Open Date") == "", gone)
 dl = next(s for s in SENT if s[0].startswith("HUD Delisted"))[1]
-for want in ("4 Gone Ln", "198-083841", "250,000", "This property is no longer on HUD Homestore — likely under contract with another buyer."):
+for want in ("4 Gone Ln", "198-083841", "250,000", "This property is no longer on HUD Homestore — likely under contract with another buyer.",
+             "Zillow status</td><td style='padding:4px 0'>Pending", "No counter or acceptance was received."):
     check(f"delisted email has {want!r}", want in dl)
+check("delisted email has no Tracker status line", "Tracker status" not in dl)
+check("Zillow words", [hnr.zillow_status(x) for x in ({"home_status": "FOR_SALE"}, {"home_status": "FOR_SALE", "contingent_type": "CONTINGENT"},
+                                                    {"home_status": "RECENTLY_SOLD"}, {"home_status": "OFF_MARKET"}, {"found": False},
+                                                    {"status": "error"})]
+      == ["For Sale", "Contingent", "Sold", "Off Market", "Not found on Zillow", "Unavailable (Zillow lookup failed)"])
 check("Status is never written", not any(c == STATUS_COL for r, c, v in sheet.writes))
 check("12/22 opened (Exclusive), no response by 12/30 → warning", next(e for e in rep if e["case"] == "043-806616")["action"] == "WARN"
       and sorted(s[0] for s in SENT) == ["HUD Delisted – 4 Gone Ln, Oakland, CA 94605", "HUD No Response – 2 Pending Way, Corning, CA 96021",
                                          "HUD No Response – 3 Resub Rd, Fresno, CA 93702"], [s[0] for s in SENT])
 w = next(s for s in SENT if "2 Pending Way" in s[0])[1]
 for want in ("2 Pending Way", "043-806616", "250,000", "12/22/2026", "8 days ago", "propertydetails?caseNumber=043-806616",
-             "hudhomestore.gov/bidresults"):
+             "hudhomestore.gov/bidresults", "Zillow status</td><td style='padding:4px 0'>For Sale",
+             "No counter or acceptance was received."):
     check(f"warning has {want!r}", want in w)
+check("warning has no Tracker status line", "Tracker status" not in w)
 check("goes to me, Christian and Natalie", hnr.recipients() == ["gescobarrei@gmail.com", "christian@unmatchedoffers.com",
                                                                 "natalietheinvestor@gmail.com"], hnr.recipients())
 check("No Response Alert = today", sheet.cell(3, "No Response Alert") == "12/30/2026")
@@ -220,7 +235,8 @@ s7 = FakeSheet([row("22 Fill St, X, CA 90001", "Pending", "042-131313", sent="12
                 row("23 Gone Fill, X, CA 90001", "Pending", "042-141414")])
 s7site = FakeSite({"042-131313": {"bid_open": "12/31/2026", "listing_period": "Extended", "status": "", "list_price": "1"}})
 SENT.clear()
-rep = {e["case"]: e for e in hnr.run(fill_only=True, today=date(2026, 12, 30), sheet=s7, site=s7site, send=send, ledger={})}
+rep = {e["case"]: e for e in hnr.run(fill_only=True, today=date(2026, 12, 30), sheet=s7, site=s7site, send=send, ledger={},
+                                     zillow=fake_zillow)}
 check("fill only: columns added, Bid Open Date filled (Extended → day after Sent Date)",
       s7.rows[0][22:] == ["Bid Open Date", "No Response Alert", "Delisted Alert"] and s7.cell(2, "Bid Open Date") == "12/04/2026")
 check("fill only: no email, alert columns left empty, report says what would go out",

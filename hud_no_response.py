@@ -76,6 +76,24 @@ def parse_date(s):
     return None
 
 
+ZILLOW_WORDS = {"FOR_SALE": "For Sale", "PENDING": "Pending", "RECENTLY_SOLD": "Sold", "SOLD": "Sold",
+                "OFF_MARKET": "Off Market", "OTHER": "Other (usually under contract)", "FOR_RENT": "For Rent",
+                "FORECLOSED": "Foreclosed", "PRE_FORECLOSURE": "Pre-foreclosure"}
+
+
+def zillow_status(listing):
+    """check_mls_status → the property's current Zillow status in words."""
+    if listing.get("status") == "error":
+        return "Unavailable (Zillow lookup failed)"
+    if listing.get("found") is False:
+        return "Not found on Zillow"
+    hs = (listing.get("home_status") or "").upper()
+    ct = str(listing.get("contingent_type") or "").upper()
+    if hs == "FOR_SALE" and ct:
+        return "Under Contract" if "UNDER" in ct else "Contingent"
+    return ZILLOW_WORDS.get(hs) or (hs.replace("_", " ").title() if hs else "Unknown")
+
+
 def recipients():
     owner_and_christian = [a.strip() for a in os.getenv("ALERT_EMAILS", "").split(",") if a.strip()] or \
                           [os.getenv("ALERT_EMAIL", "gescobarrei@gmail.com")]
@@ -243,7 +261,7 @@ def delisted_html(item):
     from html import escape as e
     rows = [("Address", e(item["address"])), ("HUD Case #", e(item["case"] or "—")),
             ("Bid amount", e(item["bid"] or "—")), ("Sent Date", e(item["sent"] or "—")),
-            ("Tracker status", e(item["status"]))]
+            ("Zillow status", e(item.get("zillow_status") or "—"))]
     table = "".join(f"<tr><td style='padding:4px 12px 4px 0;color:#555'>{k}</td><td style='padding:4px 0'>{v}</td></tr>"
                     for k, v in rows)
     return (f"<p><b>{e(item['address'])}</b><br>{e(DELISTED_LINE)}</p>"
@@ -297,7 +315,7 @@ def email_html(item):
     from html import escape as e
     rows = [("Address", e(item["address"])), ("HUD Case #", e(item["case"])),
             ("Bid amount", e(item["bid"] or "—")), ("Bid open date", item["bid_open"].strftime("%m/%d/%Y")),
-            ("Days since it opened", str(item["days"])), ("Tracker status", e(item["status"]))]
+            ("Days since it opened", str(item["days"])), ("Zillow status", e(item.get("zillow_status") or "—"))]
     table = "".join(f"<tr><td style='padding:4px 12px 4px 0;color:#555'>{k}</td><td style='padding:4px 0'>{v}</td></tr>"
                     for k, v in rows)
     return (f"<p><b>No counter or acceptance yet for {e(item['address'])}</b> — the bid opened "
@@ -308,7 +326,7 @@ def email_html(item):
             f"<p style='color:#777;font-size:12px'>No counter or acceptance was received.</p>")
 
 
-def run(dry_run=False, today=None, sheet=None, site=None, send=None, ledger=None, fill_only=False):
+def run(dry_run=False, today=None, sheet=None, site=None, send=None, ledger=None, fill_only=False, zillow=None):
     """One daily pass. dry_run: read the sheet and hudhomestore.gov, write and
     send nothing. fill_only: add the columns and fill Bid Open Date, but send
     no email and leave No Response Alert / Delisted Alert empty (the report
@@ -323,6 +341,16 @@ def run(dry_run=False, today=None, sheet=None, site=None, send=None, ledger=None
     if send is None:
         from email_sender import send_via_resend
         send = lambda subject, html: send_via_resend(recipients(), subject, html)
+    if zillow is None:                                         # the existing Zillow source (check_mls_status)
+        import agent_followup
+        zillow = agent_followup.check_listing
+
+    def with_zillow(entry):
+        try:
+            entry["zillow_status"] = zillow_status(zillow(entry["address"]))
+        except Exception as e:
+            entry["zillow_status"] = "Unavailable (Zillow lookup failed)"
+            logger.warning(f"[HUD_NO_RESPONSE] Zillow lookup failed for {entry['address']}: {e}")
 
     headers = sheet.row_values(1) if dry_run else ensure_columns(sheet)
     col = {h: i + 1 for i, h in enumerate(headers)}
@@ -372,6 +400,7 @@ def run(dry_run=False, today=None, sheet=None, site=None, send=None, ledger=None
                 entry["action"], entry["detail"] = "delisted, answered", entry["detail"] + f"not on hudhomestore.gov, but {why}"
             else:
                 entry["action"] = "DELISTED"
+                with_zillow(entry)
                 subject = f"HUD Delisted – {address}"
                 if dry_run or fill_only:
                     entry["detail"] += f"would send “{subject}” to {', '.join(recipients())}"
@@ -410,6 +439,7 @@ def run(dry_run=False, today=None, sheet=None, site=None, send=None, ledger=None
             entry["action"], entry["detail"] = "answered", entry["detail"] + why
             continue
         entry["action"] = "WARN"
+        with_zillow(entry)
         subject = f"HUD No Response – {address}"
         if dry_run or fill_only:
             entry["detail"] += f"would send “{subject}” to {', '.join(recipients())}"
