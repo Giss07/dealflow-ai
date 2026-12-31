@@ -67,8 +67,8 @@ print("\n=== First day ===")
 day1 = [L("041-000001", "Exclusive"), L("041-000002", "Extended"), L("041-000003", "Extended"), L("041-000004", "Extended")]
 r = run(day1, date(2026, 12, 31), dry=True)
 check("dry run: reports, sends and saves nothing", len(r["items"]) == 3 and SENT == [] and hia.load_state()["cases"] == {})
-r = run(day1, date(2026, 12, 31), skips={"041-000004": "stp"})
-check("first run: the listings already open to investors, minus STP / DNR / Accepted",
+r = run(day1, date(2026, 12, 31), skips={"041-000004": "in tracker (Counter)"})
+check("first run: the listings already open to investors, minus anything already in the tracker",
       sorted(i["case"] for i in r["items"]) == ["041-000002", "041-000003"], [i["case"] for i in r["items"]])
 check("one summary email to the owner only", len(SENT) == 1 and SENT[0][0] == "HUD Open to Investors – 2 new")
 check("…and never to Christian or Natalie", hia.owner_email() == "gescobarrei@gmail.com")
@@ -99,8 +99,20 @@ check("…and coming back later → alerted again", [i["case"] for i in r["items
 day6 = day5[:-1] + [L("041-000002", "Extended", status="Pending Bid Opening")]
 r = run(day6, date(2027, 1, 7))
 check("a 'pending' status counts as off the market", r["items"] == [] and not hia.load_state()["cases"]["041-000002"]["listed"])
-r = run(day5[:2] + [L("041-000006", "Extended", addr="9 Dnr Way")], date(2027, 1, 8), skips={"9 dnr way|93702": "do not resubmit"})
-check("matched to a Do Not Resubmit row by address → skipped", r["items"] == [] and SENT == [])
+r = run(day5[:2] + [L("041-000006", "Extended", addr="9 Dnr Way")], date(2027, 1, 8), skips={"9 dnr way|93702": "in tracker (Sent)"})
+check("already in the tracker (any status, matched by address) → skipped", r["items"] == [] and SENT == [])
+
+print("\n=== Seed: record today's as already sent ===")
+from database import AppSetting, get_session
+db = get_session(); db.query(AppSetting).filter(AppSetting.key == hia.STATE_KEY).delete(); db.commit(); db.close()
+r = hia.run(seed=True, today=date(2027, 1, 9), site=Site([L("042-000001", "Extended"), L("042-000002", "Exclusive")]),
+            skips={}, analyze=analyze, send=send)
+SENT.clear(); ANALYZED.clear()
+check("seed: no email, no analysis, all recorded", SENT == [] and ANALYZED == [] and hia.load_state()["cases"]["042-000001"]["alerted"])
+r = run([L("042-000001", "Extended"), L("042-000002", "Exclusive")], date(2027, 1, 10))
+check("…next day nothing for the seeded ones", r["items"] == [] and SENT == [])
+r = run([L("042-000001", "Extended"), L("042-000002", "Extended")], date(2027, 1, 11))
+check("…but a seeded Exclusive that turns Extended is still alerted", [i["case"] for i in r["items"]] == ["042-000002"])
 
 src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "worker.py")).read()
 check("worker runs it daily at 8 AM Pacific", 'at("15:00").do(run_hud_investor_alert)' in src and 'at("16:00").do(run_hud_investor_alert)' in src)

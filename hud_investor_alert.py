@@ -10,9 +10,9 @@ summary email when, since the last run:
   - a listing appeared (new, or back after going pending) already Extended.
 
 Each HUD Case # is alerted once; a case that disappears from the site (under
-contract / pending) and comes back is alerted again. Cases in the owner's
-tracker with Status Do Not Resubmit, Accepted or STP (tracker, Archive_STP,
-Do_Not_Resubmit tabs) are skipped. Each new property is run through Analyze
+contract / pending) and comes back is alerted again. A property already in the
+owner's tracker — any status, any tab (tracker, Archive_STP, Archive_Closed,
+Do_Not_Resubmit) — is skipped: she has already bid on it (rule 12/31/2026). Each new property is run through Analyze
 Address (ARV, rehab, max offer with the owner's calculator), up to
 MAX_ANALYZE a day. No new ones → no email.
 
@@ -33,7 +33,7 @@ PT = pytz.timezone("America/Los_Angeles")
 
 STATE_KEY = "hud_investor_state"
 MAX_ANALYZE = 15                         # Analyze Address runs per day (each pulls sold comps)
-SKIP_STATUSES = {"do not resubmit", "accepted", "stp"}
+TRACKER_TABS = ("Archive_STP", "Archive_Closed", "Do_Not_Resubmit")    # plus the tracker itself (first tab)
 INACTIVE_WORDS = ("pending", "under contract", "sold")
 HUD_LISTING = "https://www.hudhomestore.gov/propertydetails?caseNumber={case}"
 
@@ -81,9 +81,8 @@ def save_state(state):
 
 
 def tracker_skips():
-    """{case or street|zip: status} for tracker rows the owner said never to
-    touch (Do Not Resubmit / Accepted / STP), across the tracker, Archive_STP
-    and Do_Not_Resubmit tabs. Read-only."""
+    """{case or street|zip: 'in <tab> (<status>)'} for every row of the
+    tracker and its archive tabs — any status. Read-only."""
     import re
     import gspread
     import dealflow_updater as du
@@ -91,23 +90,24 @@ def tracker_skips():
     book = gspread.authorize(du._load_credentials(["https://www.googleapis.com/auth/spreadsheets"])).open_by_key(du.SPREADSHEET_ID)
     out = {}
     for t in book.worksheets():
-        if not (t.index == 0 or t.title in ("Archive_STP", "Do_Not_Resubmit")):
+        if not (t.index == 0 or t.title in TRACKER_TABS):
             continue
         vals = t.get_all_values()
         if not vals:
             continue
         hd = vals[0]
         g = lambda r, k: (r[hd.index(k)] if k in hd and hd.index(k) < len(r) else "").strip()
+        where = "tracker" if t.index == 0 else t.title
         for r in vals[1:]:
-            status = " ".join(g(r, "Status (/Accepted/Rejected/Counter)").split()).lower()
-            if status not in SKIP_STATUSES:
-                continue
+            status = " ".join(g(r, "Status (/Accepted/Rejected/Counter)").split()) or "no status"
+            label = f"in {where} ({status})"
             m = re.search(r"\b\d{3}-\d{6}\b", g(r, "HUD Case #"))
             if m:
-                out[m.group(0)] = status
+                out[m.group(0)] = label
             if g(r, "Address"):
                 street, z, _ = ts.address_key(g(r, "Address"))
-                out[f"{street}|{z}"] = status
+                if len(street) > 5:
+                    out[f"{street}|{z}"] = label
     return out
 
 
@@ -173,8 +173,10 @@ def email_html(items):
 
 # ── The daily run ─────────────────────────────────────────────────────
 
-def run(dry_run=False, today=None, site=None, skips=None, analyze=None, send=None):
-    """→ {'items': [...], 'sent': bool, 'listings': n}. dry_run: nothing sent or saved."""
+def run(dry_run=False, today=None, site=None, skips=None, analyze=None, send=None, seed=False):
+    """→ {'items': [...], 'sent': bool, 'listings': n}. dry_run: nothing sent or
+    saved. seed: record everything due today as already sent — no email, no
+    analysis — so only later changes are alerted."""
     import hud_no_response
     from database import init_db
     init_db()
@@ -212,7 +214,7 @@ def run(dry_run=False, today=None, site=None, skips=None, analyze=None, send=Non
         skipped = skip_reason(p, skips) if why else None
         if why and skipped:
             why = None
-            s["alerted"] = True                         # owner's rule: never for Do Not Resubmit / Accepted / STP
+            s["alerted"] = True                         # owner's rule: never for a property already in the tracker
             s["skipped"] = skipped
         if why:
             items.append({"case": case, "address": full_address(p), "listing": p, "why": why})
@@ -222,7 +224,7 @@ def run(dry_run=False, today=None, site=None, skips=None, analyze=None, send=Non
         s.setdefault("first_seen", today.isoformat())
         cases[case] = s
 
-    for it in items[:MAX_ANALYZE]:
+    for it in ([] if seed else items[:MAX_ANALYZE]):
         try:
             it["numbers"] = analyze(it["address"])
         except Exception as e:
@@ -230,7 +232,7 @@ def run(dry_run=False, today=None, site=None, skips=None, analyze=None, send=Non
             logger.warning(f"[HUD_INVESTOR] analyze failed for {it['address']}: {e}")
 
     sent = False
-    if items and not dry_run:
+    if items and not dry_run and not seed:
         subject = f"HUD Open to Investors – {len(items)} new"
         ok, err = send(subject, email_html(items))
         sent = bool(ok)
@@ -242,5 +244,5 @@ def run(dry_run=False, today=None, site=None, skips=None, analyze=None, send=Non
         state["started"] = state.get("started") or today.isoformat()
         save_state(state)
     logger.info(f"[HUD_INVESTOR_DONE] {len(listings)} CA listing(s), {len(items)} new for investors"
-                f"{' — sent' if sent else ' — nothing sent' if not items else ' (dry run)' if dry_run else ' — FAILED'}")
+                f"{' — recorded as sent (seed)' if seed else ' — sent' if sent else ' — nothing sent' if not items else ' (dry run)' if dry_run else ' — FAILED'}")
     return {"items": items, "sent": sent, "listings": len(listings), "first_run": first_run}
