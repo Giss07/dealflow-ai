@@ -37,7 +37,9 @@ function excludedLabel(reason) {
 }
 
 // ── Comp picks: which comps go to the tracker (anchor first), max 3 ──
-const allComps = c => [...c.comps, ...(c.excluded_comps || [])];
+// Her own comps (my_comps.py) sit with the search's: pickable, anchorable, in the ARV.
+const myComps = c => c.my_comps || [];
+const allComps = c => [...c.comps, ...myComps(c), ...(c.excluded_comps || [])];
 const compBy = (c, a) => allComps(c).find(x => x.address === a);
 const defaultPick = c => c.tracker_comps || [];
 const pickOf = c => (edits[c.address] || {}).picked || defaultPick(c);
@@ -60,12 +62,16 @@ function setPick(c, picked) {
 function view(c) {
   const e = edits[c.address] || {};
   const pickEdited = compsEdited(c);
-  // ARV: a typed number wins; then the owner's checked comps through the same rule; then the search's.
+  // ARV: a typed number wins; then the owner's checked comps through the same rule; then — when
+  // she added comps of her own — the search's ARV comps plus hers through the same rule; then the search's.
+  const mine = myComps(c);
+  const mineInArv = !pickEdited && e.arv == null && mine.length > 0;
   const pickCalc = (pickEdited && e.arv == null)
-    ? FlipCalc.arvFromComps(c.sqft, pickOf(c).map(a => compBy(c, a)).filter(Boolean), pickOf(c)[0]) : null;
+    ? FlipCalc.arvFromComps(c.sqft, pickOf(c).map(a => compBy(c, a)).filter(Boolean), pickOf(c)[0])
+    : mineInArv ? FlipCalc.arvFromComps(c.sqft, [...c.comps.filter(x => x.in_arv !== false), ...mine], defaultPick(c)[0]) : null;
   const arv = e.arv ?? (pickCalc ? pickCalc.arv : c.arv);
   const rehab = e.rehab ?? c.rehab, fee = e.fee ?? FlipCalc.DEFAULTS.wholesale_fee;
-  const edited = e.arv != null || e.rehab != null || e.fee != null || pickEdited;
+  const edited = e.arv != null || e.rehab != null || e.fee != null || pickEdited || mineInArv;
   let mao = c.mao, profit = c.profit_at_mao;
   if (edited && c.mao != null && arv != null && rehab != null) {
     const r = FlipCalc.maxAllowableOffer(arv, rehab, fee); mao = r.mao; profit = r.profit;
@@ -77,7 +83,7 @@ function view(c) {
               : (lowConf && mao != null) ? 'CHECK COMPS' : null;
   const deal = check || pct == null ? null : pct <= 0.15 ? 'good' : pct <= 0.30 ? 'offer' : 'long';
   return { arv, rehab, fee, mao, profit, pct, price, check, deal, arvEdited: e.arv != null, rehabEdited: e.rehab != null,
-           feeEdited: e.fee != null, pickEdited, arvExplain: pickCalc ? pickCalc.explain : c.arv_explain };
+           feeEdited: e.fee != null, pickEdited, mineInArv, arvExplain: pickCalc ? pickCalc.explain : c.arv_explain };
 }
 
 function startEdit(i, field, el) {
@@ -285,7 +291,7 @@ function cardHtml(c, i) {
         <div class="prices">
           <div><span class="lbl">${priceLbl}</span><span class="price list">${v.price ? money(v.price) : 'Off-market'}</span></div>
           <span class="arrow">→</span>
-          <div><span class="lbl">Max offer${v.arvEdited || v.rehabEdited || v.feeEdited || v.pickEdited ? ' (updated)' : ''}</span><span class="price">${money(v.mao)}</span></div>
+          <div><span class="lbl">Max offer${v.arvEdited || v.rehabEdited || v.feeEdited || v.pickEdited || v.mineInArv ? ' (updated)' : ''}</span><span class="price">${money(v.mao)}</span></div>
         </div>
         ${v.mao != null ? (below ? `<div class="below${tone}">${below}</div>` : '') : '<div class="below">No offer reaches 10% profit at these numbers</div>'}
         ${listNote}
@@ -299,11 +305,11 @@ function cardHtml(c, i) {
         ${c.off_market ? `<div class="stat"><span class="lbl">Status</span><b>${esc(offMarketLabel(c.home_status))}</b></div>`
                        : `<div class="stat"><span class="lbl">On market</span><b>${c.days_on_market ?? '—'} d</b></div>`}
       </div>
-      ${v.arvExplain ? `<div class="arvcalc">${v.pickEdited ? '<span class="pill edited">comps edited</span><button class="reset" onclick="resetPick(' + i + ')">reset</button> ' : ''}ARV: ${esc(v.arvExplain)}${v.arvEdited ? ` · <b>you set ${money(v.arv)}</b>` : ''}</div>` : ''}
+      ${v.arvExplain ? `<div class="arvcalc">${v.pickEdited || v.mineInArv ? '<span class="pill edited">' + (v.pickEdited ? 'comps edited' : 'my comps') + '</span><button class="reset" onclick="resetPick(' + i + ')">reset</button> ' : ''}ARV: ${esc(v.arvExplain)}${v.arvEdited ? ` · <b>you set ${money(v.arv)}</b>` : ''}</div>` : ''}
       ${directLine(c, i)}
       <div class="buttons">
         ${c.zillow_url ? `<a href="${esc(c.zillow_url)}" target="_blank" rel="noopener">View on Zillow</a>` : ''}
-        <button type="button" onclick="openComps(${i})" ${c.comps.length || (c.excluded_comps || []).length ? '' : 'disabled'}>See comps (${c.comps.length})</button>
+        <button type="button" onclick="openComps(${i})" ${c.comps.length || myComps(c).length || (c.excluded_comps || []).length ? '' : 'disabled'}>See comps (${c.comps.length + myComps(c).length})</button>
         ${v.mao != null ? trackerButton(c, i) : ''}
         ${v.mao != null ? emailButton(c, i) : ''}
       </div>
@@ -319,7 +325,7 @@ function renderComps() {
   $('sheet-title').textContent = c.street;
   $('sheet-sub').innerHTML = `ARV ${money(v.arv)} · ${esc(v.arvExplain || '')}`
     + `<br>Tick up to 3 comps for the tracker; ★ = Anchor Comp (column O).`
-    + (v.pickEdited ? ` <span class="pill edited">comps edited</span><button class="reset" onclick="resetPick(${i})">reset</button>` : '');
+    + (v.pickEdited || myComps(c).length ? ` <span class="pill edited">${v.pickEdited ? 'comps edited' : 'my comps in ARV'}</span><button class="reset" onclick="resetPick(${i})" title="Back to the search's comps — removes your own comps too">reset</button>` : '');
   const row = (x, isExcluded) => {
     const on = picked.includes(x.address), anchor = picked[0] === x.address;
     const why = isExcluded ? `<span class="warn">${esc(excludedLabel(x.reason))}</span><div class="why">${esc(x.reason)}</div>`
@@ -330,10 +336,11 @@ function renderComps() {
         <input type="checkbox" ${on ? 'checked' : ''} onchange="togglePick(${JSON.stringify(x.address).replace(/"/g, '&quot;')}, this)">
         <div>
           <div class="a">${x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(String(x.address).split(',')[0])}</a>` : esc(x.address)}
-            ${isExcluded ? '' : `<span class="pill ${esc(x.remodeled)}">${x.remodeled === 'REMODELED' ? 'REMODELED' : 'UNKNOWN'}</span>`}
+            ${x.mine ? `<span class="pill mine">MY COMP</span><button type="button" class="xcomp" title="Remove my comp" onclick="event.preventDefault(); removeMyComp(${JSON.stringify(x.address).replace(/"/g, '&quot;')})">✕</button>`
+                     : isExcluded ? '' : `<span class="pill ${esc(x.remodeled)}">${x.remodeled === 'REMODELED' ? 'REMODELED' : 'UNKNOWN'}</span>`}
             ${on ? (anchor ? '<span class="anchor on">★ Anchor</span>'
                            : `<button type="button" class="anchor" onclick="event.preventDefault(); makeAnchor(${JSON.stringify(x.address).replace(/"/g, '&quot;')})">Make anchor</button>`) : ''}</div>
-          <div class="m">Sold ${esc(x.sold_date)} · ${Math.round(x.sqft).toLocaleString('en-US')} sqft · ${(+x.distance_mi).toFixed(2)} mi</div>
+          <div class="m">Sold ${esc(x.sold_date || '—')} · ${Math.round(x.sqft).toLocaleString('en-US')} sqft · ${x.distance_mi != null ? (+x.distance_mi).toFixed(2) + ' mi' : 'distance —'}${x.typed ? ' · typed in' : ''}</div>
           ${why}
         </div>
       </label>
@@ -341,7 +348,70 @@ function renderComps() {
     </div>`;
   };
   $('sheet-list').innerHTML = c.comps.map(x => row(x, false)).join('')
+    + myComps(c).map(x => row(x, false)).join('')
+    + `<div class="addmine" id="addmine"><button type="button" class="anchor" onclick="openAddMine()">+ Add my own comp</button></div>`
     + (ex.length ? '<div class="excl-h">Not used in ARV</div>' + ex.map(x => row(x, true)).join('') : '');
+}
+
+// ── "+ Add my own comp": look the sale up (Zillow source), or type it in ──
+function openAddMine() {
+  $('addmine').innerHTML = `<div class="minebox">
+      <input id="mine-addr" placeholder="Comp address, e.g. 1648 N Althea Ave, Rialto, CA 92376" autocomplete="off">
+      <div class="acts2"><button type="button" class="anchor on" onclick="lookupMine()">Look it up</button>
+        <button type="button" class="anchor" onclick="renderComps()">Cancel</button></div>
+      <div class="m" id="mine-msg"></div><div id="mine-form"></div></div>`;
+  $('mine-addr').focus();
+  $('mine-addr').addEventListener('keydown', ev => { if (ev.key === 'Enter') lookupMine(); });
+}
+async function lookupMine() {
+  const c = cards[compsIdx], address = $('mine-addr').value.trim();
+  if (address.length < 5) { $('mine-msg').textContent = 'Enter the comp\'s address.'; return; }
+  $('mine-msg').textContent = 'Looking up the sale…';
+  let d = {found: false, address};
+  try {
+    const r = await fetch('/api/comps/lookup', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                                  body: JSON.stringify({address, subject: c.address})});
+    if (r.status === 401) { location.href = '/login'; return; }
+    d = await r.json();
+  } catch (e) { d.note = 'Lookup failed — type the sale in.'; }
+  $('mine-msg').textContent = d.found ? 'Found on Zillow — check the numbers and add it.' : (d.note || 'Not found — type the sale in.');
+  const v = (k) => d[k] == null ? '' : esc(String(d[k]));
+  $('mine-form').innerHTML = `<div class="minegrid">
+      <label>Address<input id="mine-a" value="${v('address')}"></label>
+      <label>Sold price<input id="mine-p" type="number" inputmode="numeric" value="${v('sold_price')}"></label>
+      <label>Sold date<input id="mine-d" type="date" value="${v('sold_date')}"></label>
+      <label>Sqft<input id="mine-s" type="number" inputmode="numeric" value="${v('sqft')}"></label>
+    </div>
+    <div class="m">${d.distance_mi != null ? d.distance_mi.toFixed(2) + ' mi from the subject' : 'Distance unknown'}${d.listed_ppsf ? ' · Zillow $' + d.listed_ppsf + '/sqft' : ''}${d.url ? ` · <a href="${esc(d.url)}" target="_blank" rel="noopener">Zillow</a>` : ''}</div>
+    <div class="acts2"><button type="button" class="anchor on" onclick='addMine(${JSON.stringify({distance_mi: d.distance_mi ?? null, listed_ppsf: d.listed_ppsf ?? null, url: d.url || "", found: !!d.found}).replace(/'/g, "&#39;")})'>Add comp</button></div>`;
+}
+async function saveMine(c, list) {
+  const r = await fetch('/api/comps/mine', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                              body: JSON.stringify({subject: c.address, comps: list})});
+  if (r.status === 401) { location.href = '/login'; return null; }
+  const d = await r.json();
+  if (!r.ok) throw new Error(d.error || 'Could not save');
+  c.my_comps = d.my_comps;
+  return d.my_comps;
+}
+async function addMine(meta) {
+  const c = cards[compsIdx];
+  const comp = {address: $('mine-a').value.trim(), sold_price: $('mine-p').value, sold_date: $('mine-d').value,
+                sqft: $('mine-s').value, distance_mi: meta.distance_mi, listed_ppsf: meta.listed_ppsf, url: meta.url,
+                typed: !meta.found};
+  // a typed-over price means Zillow's $/sqft no longer describes this sale
+  try {
+    await saveMine(c, [...myComps(c), comp]);
+    renderComps(); rerenderCard(compsIdx);
+  } catch (e) { $('mine-msg').textContent = e.message; }
+}
+async function removeMyComp(address) {
+  const c = cards[compsIdx];
+  try {
+    await saveMine(c, myComps(c).filter(x => x.address !== address));
+    if (pickOf(c).includes(address)) setPick(c, pickOf(c).filter(a => a !== address));
+    renderComps(); rerenderCard(compsIdx);
+  } catch (e) { $('pickmsg').textContent = e.message; }
 }
 
 function togglePick(address, box) {
@@ -360,9 +430,15 @@ function makeAnchor(address) {
   const c = cards[compsIdx];
   setPick(c, [address, ...pickOf(c).filter(a => a !== address)]); renderComps(); rerenderCard(compsIdx);
 }
-function resetPick(i) {
+async function resetPick(i) {
   const c = cards[i];
   setPick(c, defaultPick(c));
+  if (myComps(c).length) {                                  // reset also removes her own comps
+    try {
+      await fetch('/api/comps/mine?subject=' + encodeURIComponent(c.address), {method: 'DELETE'});
+      c.my_comps = [];
+    } catch (e) { /* stays; she can remove them one by one */ }
+  }
   if (compsIdx === i && $('sheet-bg').classList.contains('open')) renderComps();
   rerenderCard(i);
 }
@@ -375,8 +451,8 @@ function openConfirm(i) {
   $('confirm-sub').textContent = c.address;
   $('offer').value = v.mao != null ? Math.round(v.mao) : '';
   $('confirm-rows').innerHTML = `
-    <span>Max offer</span><span>${money(v.mao)}${v.arvEdited || v.rehabEdited || v.feeEdited || v.pickEdited ? ' (updated)' : ''}</span>
-    <span>ARV</span><span>${money(v.arv)}${v.arvEdited ? ` (edited from ${money(c.arv)})` : v.pickEdited ? ' (from your comps)' : ''}</span>
+    <span>Max offer</span><span>${money(v.mao)}${v.arvEdited || v.rehabEdited || v.feeEdited || v.pickEdited || v.mineInArv ? ' (updated)' : ''}</span>
+    <span>ARV</span><span>${money(v.arv)}${v.arvEdited ? ` (edited from ${money(c.arv)})` : v.pickEdited ? ' (from your comps)' : v.mineInArv ? ' (includes my comps)' : ''}</span>
     <span>Rehab</span><span>${money(v.rehab)}${v.rehabEdited ? ` (edited from ${money(c.rehab)})` : ''}</span>
     <span>Wholesale fee</span><span>${money(v.fee)}${v.feeEdited ? ` (edited from ${money(FlipCalc.DEFAULTS.wholesale_fee)})` : ''}</span>
     <span>Comps${v.pickEdited ? ' (edited)' : ''}</span><span>${trackerOrder(c).map((a, k) => {
@@ -399,7 +475,7 @@ async function confirmAdd() {
     const r = await fetch('/api/distressed/tracker', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({...trackerSource(), zip: c.zip, address: c.address, offer,
-                            arv: v.arvEdited ? v.arv : null, rehab: v.rehabEdited ? v.rehab : null,
+                            arv: (v.arvEdited || v.mineInArv) ? v.arv : null, rehab: v.rehabEdited ? v.rehab : null,
                             fee: v.feeEdited ? v.fee : null,
                             comps: v.pickEdited ? pickOf(c) : null})
     });

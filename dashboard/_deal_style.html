@@ -155,6 +155,16 @@
             background: var(--bg); color: #cbd5e1; cursor: pointer; margin-left: 4px; }
   .anchor.on { background: #713f12; border-color: #854d0e; color: var(--yellow); cursor: default; }
   .comp.picked { opacity: 1; }
+  .pill.mine { background: #1e3a8a; color: #bfdbfe; }
+  .xcomp { background: none; border: 0; color: #fca5a5; cursor: pointer; font-size: 14px; padding: 0 4px; }
+  .addmine { padding: 12px 0 4px; border-top: 1px solid var(--line); }
+  .minebox input, .minegrid input { width: 100%; font-size: 15px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line);
+                                    background: var(--bg); color: var(--text); }
+  .minegrid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; margin-top: 8px; }
+  .minegrid label { font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 3px; }
+  .minegrid label:first-child { grid-column: 1 / -1; }
+  .acts2 { display: flex; gap: 8px; margin-top: 8px; }
+  .minebox .m { color: var(--muted); font-size: 12px; margin-top: 6px; }
   .pickmsg { color: #fdba74; font-size: 13px; min-height: 18px; margin: 4px 0 2px; }
   .close { width: 100%; margin-top: 14px; padding: 12px; border-radius: 10px; border: 0; background: var(--gray-bg);
            color: var(--text); font-size: 15px; font-weight: 600; cursor: pointer; }

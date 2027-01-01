@@ -190,6 +190,23 @@ def _listing_for(body):
         db.close()
 
 
+def _mark_my_comps(cards):
+    """card["my_comps"]: the owner's own comps for the property, if any."""
+    try:
+        import my_comps
+        my_comps.annotate(cards)
+    except Exception as e:
+        logger.warning(f"[distressed] my comps not loaded: {e}")
+        for c in cards:
+            c.setdefault("my_comps", [])
+
+
+def _comp_pool(card):
+    """Every comp the owner can pick for this card: the search's, her own, and
+    the ones the search left out of the ARV."""
+    return card["comps"] + card.get("my_comps", []) + card.get("excluded_comps", [])
+
+
 def _mark_direct(cards):
     """card["direct"]: the owner's own email to the listing agent, if any."""
     try:
@@ -261,6 +278,7 @@ def search_status(search_id):
         tracker_error = _mark_tracker(cards) if row.status != "running" else None
         apply_decisions(cards, _decisions(db))
         _mark_direct(cards)
+        _mark_my_comps(cards)
         return jsonify({
             "id": row.id, "status": row.status, "zips": row.zips.split(","),
             "zips_done": row.zips_done or 0, "error": row.error_message,
@@ -290,7 +308,7 @@ def tracker_comps(card, chosen=None):
     the card's comps or its not-used-in-ARV comps, at most 3. Without it, the
     default pick (median comp as anchor, then the closest). Addresses are
     matched against the saved search, and links come from there too."""
-    pool = {c["address"]: c for c in card["comps"] + card.get("excluded_comps", []) if c.get("address")}
+    pool = {c["address"]: c for c in _comp_pool(card) if c.get("address")}
     if chosen is None:
         chosen = report.default_tracker_comps(card)
     picked = [pool[a] for a in chosen]
@@ -308,7 +326,7 @@ def _chosen_comps(card, body_comps):
         raise ValueError("Max 3 comps")
     if len(set(body_comps)) != len(body_comps):
         raise ValueError("A comp is listed twice")
-    known = {c["address"] for c in card["comps"] + card.get("excluded_comps", [])}
+    known = {c["address"] for c in _comp_pool(card)}
     unknown = [a for a in body_comps if a not in known]
     if unknown:
         raise ValueError(f"Not a comp of this property: {unknown[0]}")
@@ -336,6 +354,7 @@ def add_to_tracker():
     if not lst:
         return jsonify({"error": "Property not in this search"}), 404
     card = report.card(zip_code, lst)
+    _mark_my_comps([card])                      # her own comps can be picked for the tracker too
     if card["mao"] is None:
         return jsonify({"error": "This property has no max offer, so it can't go to the tracker from here"}), 400
     try:
@@ -348,7 +367,7 @@ def add_to_tracker():
         arv = arv_in
     elif chosen:
         from flip_analysis import arv_calculation
-        pool = {c["address"]: c for c in card["comps"] + card["excluded_comps"]}
+        pool = {c["address"]: c for c in _comp_pool(card)}
         calc = arv_calculation(card.get("sqft"), [pool[a] for a in chosen], anchor=chosen[0])
         if not calc:
             return jsonify({"error": "Can't work out an ARV from those comps"}), 400
@@ -439,3 +458,4 @@ import analyze_page  # noqa: E402,F401  — registers /analyze on this blueprint
 import followups_page  # noqa: E402,F401  — registers /followups (the agent follow-up log)
 import direct_page  # noqa: E402,F401  — Email Agent (direct offers) and /settings
 import wholesale_page  # noqa: E402,F401  — Wholesaler Deals (/wholesaler-deals)
+import my_comps  # noqa: E402,F401  — "+ Add my own comp" in the comp picker

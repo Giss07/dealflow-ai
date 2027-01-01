@@ -440,6 +440,19 @@ class WholesalerDeal(Base):
     updated_at = Column(DateTime, default=datetime.utcnow)
 
 
+class PropertyComps(Base):
+    """The owner's own comps for a property ("+ Add my own comp" in the comp
+    picker), kept by address (tracker_sheet.address_key street|zip) so they
+    follow the property into later searches and Analyze Address."""
+    __tablename__ = "property_comps"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    address_key = Column(String(255), unique=True, index=True)
+    address = Column(String(255))
+    comps = Column(Text)                               # JSON list
+    updated_at = Column(DateTime, default=datetime.utcnow)
+
+
 class AppSetting(Base):
     """Owner settings (key → text), e.g. direct_name, direct_phone."""
     __tablename__ = "app_settings"
